@@ -1423,13 +1423,20 @@ function openDish(id) {
   const restRevs = revs.length ? revs : state.reviews.filter((x) => x.restaurant_id === d.restaurant_id);
   const rating = dishRating(d);
   const pct = promoPct(d);
-  // Galerie : vidéo courte en premier si le plat en a une, puis photo du
-  // plat (couverture de la vidéo) + photo du restaurant si différente.
+  // Galerie du plat : vidéo courte du plat en premier si elle existe,
+  // puis seulement la ou les photos du plat lui-même. Jamais la photo
+  // de profil ni la couverture du restaurant : elles restent dans le
+  // profil et la boutique, pas classées dans les produits postés.
   // preload="metadata" seulement : on ne consomme pas les données des
   // clients tant qu'ils n'appuient pas sur lecture.
   const gallery = [];
-  if (d.photo_url) gallery.push(d.photo_url);
-  if (r && r.photo_url && r.photo_url !== d.photo_url) gallery.push(r.photo_url);
+  const dishPhotos = [d.photo_url,
+    ...(Array.isArray(d.photos) ? d.photos : []),
+    ...(Array.isArray(d.photo_urls) ? d.photo_urls : [])];
+  dishPhotos.forEach((src) => {
+    if (src && src !== (r && r.photo_url) && !gallery.includes(src)) gallery.push(src);
+  });
+  const galleryCount = gallery.length + (hasDishVideo(d) ? 1 : 0);
   const videoHTML = hasDishVideo(d)
     ? `<span class="dish-video-wrap"><video class="dish-hero dish-video" src="${esc(d.video_url)}"
         ${d.photo_url ? `poster="${esc(d.photo_url)}"` : ""} controls muted loop playsinline
@@ -1442,7 +1449,7 @@ function openDish(id) {
     : Array.isArray(d.extras) ? d.extras : Array.isArray(d.options) ? d.options : [];
   $("#dishSheet").innerHTML = `
     <button class="sheet-close" data-close aria-label="×">×</button>
-    <div class="dish-gallery">${videoHTML}${gallery.length
+    <div class="dish-gallery${galleryCount <= 1 ? " dish-gallery-single" : ""}">${videoHTML}${gallery.length
       ? gallery.map((src) => `<img class="dish-hero" src="${esc(src)}" alt="${esc(d.name)}">`).join("")
       : videoHTML ? "" : `<div class="dish-hero">${CATEGORY_ICONS[d.category] || "🍛"}</div>`}</div>
     <p style="margin-top:12px"><span class="price" style="font-size:19px">${fcfa(d.price)}</span>${
