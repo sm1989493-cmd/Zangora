@@ -189,7 +189,9 @@ drop policy if exists "avis suppression admin" on public.reviews;
 create policy "avis suppression admin" on public.reviews
   for delete using (public.is_admin());
 
--- Suivi de commande sans compte : code + numéro exacts obligatoires
+-- Suivi de commande sans compte : code + numéro, tolérant aux formats
+-- (numéro local 8 chiffres contre +226 enregistré, code en minuscules).
+-- Voir aussi supabase/suivi.sql pour les bases déjà créées.
 create or replace function public.get_order_by_code(p_code text, p_phone text)
 returns table (
   id uuid, order_code text, status text, mode text, total integer,
@@ -197,6 +199,21 @@ returns table (
   restaurant_name text, items jsonb
 )
 language sql security definer set search_path = public as $$
+  with saisie as (
+    select
+      upper(regexp_replace(coalesce(p_code, ''), '[\s_-]+', '', 'g')) as code_brut,
+      regexp_replace(coalesce(p_phone, ''), '\D', '', 'g') as tel_brut
+  ),
+  normalise as (
+    select
+      case
+        when code_brut ~ '^[A-Z0-9]{4}$' then 'ZG-' || code_brut
+        when code_brut ~ '^ZG[A-Z0-9]{4}$' then 'ZG-' || substr(code_brut, 3)
+        else code_brut
+      end as code,
+      case when tel_brut like '00%' then substr(tel_brut, 3) else tel_brut end as tel
+    from saisie
+  )
   select o.id, o.order_code, o.status, o.mode, o.total, o.subtotal,
          o.delivery_fee, o.created_at, r.name,
          coalesce(jsonb_agg(jsonb_build_object(
@@ -205,11 +222,38 @@ language sql security definer set search_path = public as $$
   from public.orders o
   join public.restaurants r on r.id = o.restaurant_id
   left join public.order_items i on i.order_id = o.id
-  where o.order_code = upper(trim(p_code))
-    and regexp_replace(o.customer_phone, '\D', '', 'g')
-        = regexp_replace(p_phone, '\D', '', 'g')
+  cross join normalise n
+  where upper(regexp_replace(o.order_code, '[\s_-]+', '', 'g'))
+        = regexp_replace(n.code, '-', '', 'g')
+    and (
+      -- Même numéro complet, avec ou sans indicatif.
+      regexp_replace(o.customer_phone, '\D', '', 'g') = n.tel
+      -- Burkina Faso (+226) et Togo (+228) : 8 derniers chiffres.
+      or (
+        length(regexp_replace(o.customer_phone, '\D', '', 'g')) >= 8
+        and length(n.tel) >= 8
+        and right(regexp_replace(o.customer_phone, '\D', '', 'g'), 8)
+            = right(n.tel, 8)
+        and (
+          -- On évite de confondre un numéro ivoirien de 10 chiffres
+          -- avec un numéro burkinabè/togolais de 8 chiffres.
+          length(n.tel) = 8
+          or n.tel like '226%'
+          or n.tel like '228%'
+          or (length(n.tel) = 9 and n.tel like '0%')
+        )
+      )
+      -- Côte d'Ivoire (+225) : 10 derniers chiffres.
+      or (
+        length(regexp_replace(o.customer_phone, '\D', '', 'g')) >= 10
+        and length(n.tel) >= 10
+        and right(regexp_replace(o.customer_phone, '\D', '', 'g'), 10)
+            = right(n.tel, 10)
+      )
+    )
   group by o.id, r.name
 $$;
+
 grant execute on function public.get_order_by_code(text, text) to anon, authenticated;
 
 -- Droits d'accès API (RLS reste actif par-dessus)

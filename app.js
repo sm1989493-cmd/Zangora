@@ -219,9 +219,15 @@ const state = {
   orderStatuses: {},
   assistantMessages: [],
   seenOrderIds: new Set(JSON.parse(localStorage.getItem("zangora_seen_orders") || "[]")),
+  newOrdersCount: 0,
+  ordersToTreatCount: 0,
+  latestNewOrder: null,
+  highlightOrderId: null,
+  focusRestaurantOrders: false,
   soundOn: localStorage.getItem("zangora_sound") !== "off",
   audioCtx: null,
   pollTimer: null,
+  clientOrderTimer: null,
   alertTimer: null,
   scanStream: null,
   scanTimer: null,
@@ -1752,7 +1758,7 @@ function renderCart() {
           : "Or order directly here in Zangora: the restaurant receives your order right away."}</p>` : ""}
       <button class="btn primary full cart-order-btn" data-checkout="${rid}"
         ${canOrder ? "" : "disabled"}>
-        ${t("orderNow")} · ${fcfa(totals.total)}
+        ✓ ${fr ? "Confirmer la commande" : "Confirm order"} · ${fcfa(totals.total)}
       </button>
     </article>`).join("")}
 
@@ -1830,12 +1836,17 @@ function openCheckout(restaurantId) {
   const status = openStatus(r);
   if (!status.open) { toast(t("closedNoOrder")); renderCart(); return; }
   const defaultCountry = COUNTRIES.find((c) => c.name === r.country) || COUNTRIES[0];
+  const savedCustomer = loadJSON("zangora_customer", {});
+  const savedPhone = normalizeCheckoutPhone(defaultCountry.code, savedCustomer.phone || "");
 
   $("#formSheet").innerHTML = `
     <button class="sheet-close" data-close aria-label="×">×</button>
     <h2>${t("checkout")} — ${esc(r.name)}</h2>
     <p class="muted">${mode === "livraison" ? "🛵 " + t("delivery") : "🏃 " + t("pickup")}
       · ${fcfa(totals.total)} · ${t("payAtRestaurant")}</p>
+    <p class="checkout-simple">${fr
+      ? "3 choses seulement : ton nom, ton WhatsApp" + (mode === "livraison" ? ", ton adresse" : "") + ". Puis appuie sur Confirmer."
+      : "Only 3 things: your name, your WhatsApp" + (mode === "livraison" ? ", your address" : "") + ". Then tap Confirm."}</p>
     <div class="cart-checkout-lines">
       ${lines.map(({ dish, qty, note }) => `<div class="kv">
         <span>${qty} × ${esc(dish.name)}${note ? `<br><small class="muted">📝 ${esc(note)}</small>` : ""}</span>
@@ -1846,7 +1857,7 @@ function openCheckout(restaurantId) {
     </div>
     <form id="checkoutForm" novalidate>
       <label>${t("yourName")} *
-        <input name="name" required autocomplete="name"
+        <input name="name" required autocomplete="name" value="${esc(savedCustomer.name || "")}"
           placeholder="${fr ? "Ex. Aziz" : "E.g. Aziz"}">
       </label>
       <label>${t("yourPhone")} *
@@ -1856,17 +1867,17 @@ function openCheckout(restaurantId) {
               ${c.code === defaultCountry.code ? "selected" : ""}>${c.code} · ${esc(c.name)}</option>`).join("")}
           </select>
           <input name="phone" required inputmode="tel" autocomplete="tel-national"
-            placeholder="70 00 00 00">
+            value="${esc(savedPhone.valid ? savedPhone.digits : "")}" placeholder="70 00 00 00">
         </span>
       </label>
       ${mode === "livraison" ? `<label>${t("address")} *
-        <input name="address" required autocomplete="street-address"
+        <input name="address" required autocomplete="street-address" value="${esc(savedCustomer.address || "")}"
           placeholder="${fr ? "Quartier, rue, repère…" : "Neighbourhood, street, landmark…"}">
       </label>` : ""}
-      <label>${t("note")}
-        <textarea name="note" rows="2" maxlength="300"
+      <details class="checkout-note-details"><summary>${t("note")}</summary>
+        <textarea name="note" rows="2" maxlength="300" aria-label="${t("note")}"
           placeholder="${fr ? "Ex. appelle-moi quand c'est prêt" : "E.g. call me when it is ready"}"></textarea>
-      </label>
+      </details>
       <p class="form-error" id="checkoutError" role="alert" aria-live="polite" hidden></p>
       <button class="btn primary full cart-order-btn" type="submit">
         ${t("orderNow")} · ${fcfa(totals.total)}
@@ -1943,7 +1954,7 @@ function openCheckout(restaurantId) {
     }
     if (!orderId) {
       btn.disabled = false;
-      btn.textContent = `${t("orderNow")} · ${fcfa(totals.total)}`;
+      btn.textContent = `✓ ${fr ? "Confirmer la commande" : "Confirm order"} · ${fcfa(totals.total)}`;
       showError(checkoutErrorMessage(lastError, fr));
       return;
     }
@@ -1955,7 +1966,7 @@ function openCheckout(restaurantId) {
     if (itemsError) {
       console.error("Zangora lignes commande:", itemsError.code || "", itemsError.message || itemsError);
       btn.disabled = false;
-      btn.textContent = `${t("orderNow")} · ${fcfa(totals.total)}`;
+      btn.textContent = `✓ ${fr ? "Confirmer la commande" : "Confirm order"} · ${fcfa(totals.total)}`;
       showError(checkoutErrorMessage(itemsError, fr));
       return;
     }
@@ -1965,7 +1976,10 @@ function openCheckout(restaurantId) {
     if (state.cartModes) delete state.cartModes[restaurantId];
     state.lastRemovedCart = null;
     saveCart(); saveCartModes(); updateCartBadge();
-    state.myOrders.unshift({ code, phone: phone.full, restaurant: r.name, restaurantId: r.id, total: totals.total });
+    saveJSON("zangora_customer", { name, phone: phone.full, address: mode === "livraison" ? address : (savedCustomer.address || "") });
+    state.myOrders = state.myOrders.filter((o) => o.code !== code);
+    state.myOrders.unshift({ code, phone: phone.full, restaurant: r.name, restaurantId: r.id, total: totals.total, status: "nouvelle", createdAt: new Date().toISOString() });
+    state.orderStatuses[code] = "nouvelle";
     localStorage.setItem("zangora_my_orders", JSON.stringify(state.myOrders.slice(0, 30)));
     toast(fr ? "Commande envoyée au restaurant" : "Order sent to the restaurant");
     $("#formSheet").innerHTML = `
@@ -1974,17 +1988,20 @@ function openCheckout(restaurantId) {
         <h2>${t("orderPlaced")}</h2>
         <p class="cart-success-code">${code}</p>
         <p class="muted">${fr
-          ? "Sans compte, garde ce code pour suivre ton plat. Tu peux le copier directement :"
-          : "No account needed, keep this code to track your food. You can copy it directly:"}</p>
+          ? "C'est envoyé au restaurant. Garde ce code pour suivre ton plat, tu peux le copier directement :"
+          : "Sent to the restaurant. Keep this code to track your food, you can copy it directly:"}</p>
+        <div class="order-steps order-steps-client" aria-label="${fr ? "Étapes de la commande" : "Order steps"}">
+          ${orderStepsHTML("nouvelle", fr)}
+        </div>
         <div class="cart-success-actions">
           <button class="btn primary" id="copyOrderCode">📋 ${fr ? "Copier le code" : "Copy the code"}</button>
           <button class="btn" id="shareOrderCode">↗ ${fr ? "Partager" : "Share"}</button>
         </div>
         <p class="muted small">${fr
-          ? "Paie directement au restaurant. Le suivi commence dès qu'il accepte."
-          : "Pay the restaurant directly. Tracking starts as soon as it accepts."}</p>
-        <button class="btn primary full" id="goTrack">${fr ? "Suivre ma commande" : "Track my order"}</button>
-        <button class="btn full" id="stayCart">${fr ? "Retour au panier" : "Back to cart"}</button>
+          ? "Paie directement au restaurant. Appuie sur le gros bouton pour voir l'avancement, sans retaper le code ni ton numéro."
+          : "Pay the restaurant directly. Tap the big button to see progress, without typing the code or number again."}</p>
+        <button class="btn primary full order-track-big" id="goTrack">👀 ${fr ? "Suivre ma commande" : "Track my order"}</button>
+        <button class="btn full" id="stayCart">${fr ? "Retour à l'accueil" : "Back to home"}</button>
       </div>`;
     $("#copyOrderCode").onclick = async (ev) => {
       const ok = await copyTextToClipboard(code);
@@ -1997,8 +2014,12 @@ function openCheckout(restaurantId) {
     $("#shareOrderCode").onclick = () => shareText(
       (fr ? "Ma commande Zangora " : "My Zangora order ") + code,
       location.origin + location.pathname);
-    $("#goTrack").onclick = () => { $("#formModal").hidden = true; showView("orders"); };
-    $("#stayCart").onclick = () => { $("#formModal").hidden = true; renderCart(); };
+    $("#goTrack").onclick = () => {
+      $("#formModal").hidden = true;
+      state.orderFilter = "all";
+      showView("orders");
+    };
+    $("#stayCart").onclick = () => { $("#formModal").hidden = true; showView("home"); };
     renderCart();
   };
 }
@@ -2006,6 +2027,95 @@ function openCheckout(restaurantId) {
 
 /* ---------- Suivi des commandes ---------- */
 const STATUS_STEPS = ["nouvelle", "acceptee", "en_preparation", "prete", "terminee"];
+/* Suivi tolérant : le client tape souvent son numéro local (8 chiffres
+   au Burkina Faso) alors que la commande est enregistrée avec
+   l'indicatif (+226...). On essaie toutes les variantes utiles, donc
+   le suivi marche même avant l'exécution de supabase/suivi.sql. */
+function normalizeOrderCodeInput(raw) {
+  let code = String(raw || "").trim().toUpperCase().replace(/[\s_]+/g, "");
+  if (/^[A-Z0-9]{4}$/.test(code)) code = "ZG-" + code;
+  else if (/^ZG[A-Z0-9]{4}$/.test(code)) code = "ZG-" + code.slice(2);
+  return code;
+}
+function phoneVariantsForTracking(raw) {
+  let digits = String(raw || "").replace(/\D/g, "");
+  if (digits.startsWith("00")) digits = digits.slice(2);
+  const variants = [];
+  const add = (v) => { if (v && !variants.includes(v)) variants.push(v); };
+  if (!digits) return variants;
+  const localFrom = (code, len) =>
+    digits.startsWith(code) && digits.length === code.length + len
+      ? digits.slice(code.length) : "";
+  const local226 = localFrom("226", 8);
+  const local228 = localFrom("228", 8);
+  const local225 = localFrom("225", 10);
+  if (local226) { add("+226" + local226); add("226" + local226); add(local226); }
+  else if (local228) { add("+228" + local228); add("228" + local228); add(local228); }
+  else if (local225) { add("+225" + local225); add("225" + local225); add(local225); }
+  else if (digits.length === 8) {
+    /* Numéro local : Burkina Faso d'abord (lancement), puis Togo. */
+    add("+226" + digits); add("226" + digits);
+    add("+228" + digits); add("228" + digits);
+    add(digits);
+  } else if (digits.length === 9 && digits.startsWith("0")) {
+    const local = digits.slice(1);
+    add("+226" + local); add("226" + local);
+    add("+228" + local); add("228" + local);
+    add(local); add(digits);
+  } else if (digits.length === 10) {
+    /* Côte d'Ivoire : 10 chiffres, le 0 initial fait partie du numéro. */
+    add("+225" + digits); add("225" + digits); add(digits);
+  } else {
+    add("+" + digits); add(digits);
+  }
+  add(String(raw || "").trim());
+  return variants;
+}
+async function fetchOrderByCode(code, phone) {
+  if (!sb) return { row: null, error: null };
+  const cleanCode = normalizeOrderCodeInput(code);
+  let lastError = null;
+  for (const variant of phoneVariantsForTracking(phone)) {
+    try {
+      const { data, error } = await sb.rpc("get_order_by_code",
+        { p_code: cleanCode, p_phone: variant });
+      if (error) { lastError = error; continue; }
+      const row = data && data[0];
+      if (row) return { row, error: null };
+    } catch (e) { lastError = e; }
+  }
+  return { row: null, error: lastError };
+}
+const ORDER_STEP_LABELS = {
+  fr: ["Reçue", "Acceptée", "Préparation", "Prête", "Terminée"],
+  en: ["Received", "Accepted", "Preparing", "Ready", "Completed"]
+};
+function orderNextHint(status, fr) {
+  const hints = fr ? {
+    nouvelle: "Le restaurant a reçu ta commande. Il doit l'accepter.",
+    acceptee: "Le restaurant a accepté. La préparation va commencer.",
+    en_preparation: "Ton plat est en préparation.",
+    prete: "C'est prêt ! Le restaurant te contacte pour le retrait ou la livraison.",
+    terminee: "Commande terminée. Merci !"
+  } : {
+    nouvelle: "The restaurant received your order. It still needs to accept it.",
+    acceptee: "The restaurant accepted. Preparation will start soon.",
+    en_preparation: "Your food is being prepared.",
+    prete: "It is ready! The restaurant will contact you for pickup or delivery.",
+    terminee: "Order completed. Thank you!"
+  };
+  return hints[status] || "";
+}
+function orderStepsHTML(status, fr) {
+  if (status === "annulee")
+    return `<p class="order-cancelled">${fr ? "Commande annulée" : "Order cancelled"}</p>`;
+  const idx = Math.max(0, STATUS_STEPS.indexOf(status));
+  const labels = ORDER_STEP_LABELS[fr ? "fr" : "en"];
+  return labels.map((label, i) =>
+    `<span class="order-step ${i < idx ? "done" : i === idx ? "current" : ""}">
+       <i>${i < idx ? "✓" : i + 1}</i><small>${label}</small></span>`).join("");
+}
+
 async function renderOrders() {
   const fr = state.lang !== "en";
   const wanted = ORDER_FILTERS[state.orderFilter || "all"];
@@ -2020,7 +2130,9 @@ async function renderOrders() {
     ${chip("ready", fr ? "Prêtes / livraison" : "Ready / delivery")}
     ${chip("review", fr ? "Ajouter un avis" : "Add a review")}
     ${chip("history", fr ? "Historique" : "History")}</div>`;
-  $("#ordersContent").innerHTML = filterChips + `
+  $("#ordersContent").innerHTML = `<p class="orders-intro">${fr
+      ? "Ici, tu vois l'avancement de tes commandes. Pas besoin de compte."
+      : "Here you can see how your orders are progressing. No account needed."}</p>` + filterChips + `
     ${mine.length ? mine.map((o, i) => `<div class="card" id="myOrder-${i}">
         <div class="kv"><span><strong>${esc(o.restaurant || "")}</strong><br>
           <span class="muted small">${esc(o.code)} · ${fcfa(o.total)}</span>
@@ -2031,21 +2143,33 @@ async function renderOrders() {
       : `<div class="empty"><span class="empty-icon">🧾</span>${state.myOrders.length
           ? (fr ? "Aucune commande dans cette partie pour le moment." : "No order in this section yet.")
           : t("trackHint")}</div>`}
-    <div class="card">
-      <h3 style="margin-top:0">${t("findOrder")}</h3>
-      <form id="findOrderForm">
-        <label>${t("orderCode")}<input name="code" required placeholder="ZG-XXXX"></label>
-        <label>${t("yourPhone")}<input name="phone" required inputmode="tel"></label>
-        <button class="btn primary full" type="submit">${t("search")}</button>
+    <div class="card find-order-card">
+      <h3 style="margin-top:0">${fr ? "Retrouver une commande" : "Find an order"}</h3>
+      <p class="muted small">${fr
+        ? "Sur un autre téléphone ? Écris le code reçu après la commande et le numéro WhatsApp utilisé pour commander. Le numéro local suffit, par exemple 70 00 00 00, sans +226."
+        : "On another phone? Enter the code you received after ordering and the WhatsApp number used to order. The local number is enough, for example 70 00 00 00, without +226."}</p>
+      <form id="findOrderForm" novalidate>
+        <label>${fr ? "Code de la commande" : "Order code"}
+          <input name="code" required autocomplete="off" autocapitalize="characters"
+            placeholder="ZG-AB12"></label>
+        <label>${fr ? "Numéro WhatsApp utilisé pour commander" : "WhatsApp number used to order"}
+          <input name="phone" required inputmode="tel" autocomplete="tel"
+            placeholder="70 00 00 00"></label>
+        <button class="btn primary full order-search-big" type="submit">🔎 ${fr ? "Voir ma commande" : "See my order"}</button>
       </form>
-      <div id="foundOrder"></div>
+      <div id="foundOrder" aria-live="polite"></div>
     </div>`;
   mine.forEach(async (o, i) => {
     const box = $("#myOrder-" + i);
     if (!box || !sb) return;
-    const { data } = await sb.rpc("get_order_by_code", { p_code: o.code, p_phone: o.phone });
-    const row = data && data[0];
-    if (!row) { box.querySelector("[data-status]").textContent = "?"; return; }
+    const { row } = await fetchOrderByCode(o.code, o.phone);
+    if (!row) {
+      box.querySelector("[data-status]").textContent = fr ? "À vérifier" : "To check";
+      box.querySelector("[data-track]").innerHTML = `<p class="muted small">${fr
+        ? "On n'a pas retrouvé cette commande pour le moment. Vérifie ta connexion, puis rouvre Mes commandes."
+        : "We could not find this order yet. Check your connection, then reopen My orders."}</p>`;
+      return;
+    }
     state.orderStatuses[o.code] = row.status;
     box.querySelector("[data-status]").textContent = t("status_" + row.status);
     box.querySelector("[data-status]").className =
@@ -2059,13 +2183,44 @@ async function renderOrders() {
     e.preventDefault();
     if (!sb) { toast(t("configSoon")); return; }
     const f = new FormData(e.target);
-    const { data, error } = await sb.rpc("get_order_by_code",
-      { p_code: f.get("code"), p_phone: f.get("phone") });
-    const row = data && data[0];
-    $("#foundOrder").innerHTML = (!error && row)
-      ? `<h3>${esc(row.restaurant_name)} — ${esc(row.order_code)}</h3>
-         <span class="status-pill">${t("status_" + row.status)}</span>${trackHTML(row)}`
-      : `<p class="muted" style="margin-top:10px">${t("noOrderFound")}</p>`;
+    const code = normalizeOrderCodeInput(f.get("code"));
+    const phone = String(f.get("phone") || "").trim();
+    const box = $("#foundOrder");
+    if (!/^ZG-[A-Z0-9]{4}$/.test(code)) {
+      box.innerHTML = `<p class="form-error">${fr
+        ? "Vérifie le code : il ressemble à ZG-AB12. Tu peux l'écrire en petites lettres, par exemple zg-ab12."
+        : "Check the code: it looks like ZG-AB12. Lowercase is fine, for example zg-ab12."}</p>`;
+      return;
+    }
+    if (phone.replace(/\D/g, "").length < 8) {
+      box.innerHTML = `<p class="form-error">${fr
+        ? "Vérifie le numéro : écris le numéro WhatsApp utilisé pour commander, par exemple 70 00 00 00."
+        : "Check the number: enter the WhatsApp number used to order, for example 70 00 00 00."}</p>`;
+      return;
+    }
+    const btn = e.target.querySelector("button[type=submit]");
+    btn.disabled = true;
+    btn.textContent = fr ? "Recherche…" : "Searching…";
+    const { row } = await fetchOrderByCode(code, phone);
+    btn.disabled = false;
+    btn.textContent = "🔎 " + (fr ? "Voir ma commande" : "See my order");
+    if (row) {
+      /* On garde la commande sur ce téléphone aussi, pour la retrouver
+         ensuite sans retaper le code ni le numéro. */
+      if (!state.myOrders.some((o) => normalizeOrderCodeInput(o.code) === row.order_code)) {
+        state.myOrders.unshift({ code: row.order_code, phone,
+          restaurant: row.restaurant_name, total: row.total, status: row.status });
+        localStorage.setItem("zangora_my_orders", JSON.stringify(state.myOrders.slice(0, 30)));
+      }
+      state.orderStatuses[row.order_code] = row.status;
+      box.innerHTML = `<div class="found-order-ok">
+        <h3>${esc(row.restaurant_name)} — ${esc(row.order_code)}</h3>
+        <span class="status-pill">${t("status_" + row.status)}</span>${trackHTML(row)}</div>`;
+    } else {
+      box.innerHTML = `<p class="form-error">${fr
+        ? "Commande pas retrouvée. Vérifie bien : 1) le code, par exemple ZG-AB12 ; 2) le numéro WhatsApp utilisé pour commander, par exemple 70 00 00 00, avec ou sans +226. Si tu as commandé avec un autre numéro, écris celui-là."
+        : "Order not found. Please check: 1) the code, for example ZG-AB12; 2) the WhatsApp number used to order, for example 70 00 00 00, with or without +226. If you ordered with another number, enter that one."}</p>`;
+    }
   };
 }
 function trackHTML(row) {
@@ -2073,8 +2228,8 @@ function trackHTML(row) {
   const idx = STATUS_STEPS.indexOf(row.status);
   const items = (row.items || []).map((i) =>
     `<div class="kv"><span>${i.quantity} × ${esc(i.dish_name)}</span><span>${fcfa(i.unit_price * i.quantity)}</span></div>`).join("");
-  return `<div class="track">${STATUS_STEPS.map((s, i) =>
-    `<div class="track-step ${i <= idx ? "done" : ""}"><span class="track-dot"></span>${t("status_" + s)}</div>`).join("")}</div>
+  return `<div class="order-steps">${orderStepsHTML(row.status, state.lang !== "en")}</div>
+    <p class="order-next-hint">${orderNextHint(row.status, state.lang !== "en")}</p>
     ${items}<div class="kv total"><span>${t("total")}</span><span>${fcfa(row.total)}</span></div>`;
 }
 
@@ -2647,14 +2802,14 @@ async function refreshMyOrderStatuses() {
   let changed = false;
   await Promise.all(state.myOrders.slice(0, 20).map(async (o) => {
     try {
-      const { data } = await sb.rpc("get_order_by_code", { p_code: o.code, p_phone: o.phone });
-      const row = data && data[0];
+      const { row } = await fetchOrderByCode(o.code, o.phone);
       if (row && state.orderStatuses[o.code] !== row.status) {
         state.orderStatuses[o.code] = row.status; changed = true;
       }
     } catch (e) { /* on garde l'ancien statut connu */ }
   }));
   if (changed && !$("#view-account").hidden) renderAccount();
+  return changed;
 }
 const ORDER_FILTERS = {
   all: null,
@@ -2890,11 +3045,24 @@ function renderAccount() {
     <button class="acc-help-row" ${attrs}><span class="acc-help-icon" aria-hidden="true">${icon}</span>
       <span>${label}</span><span class="m-arrow">›</span></button>`;
 
+  const ordersToTreatCard = state.myRestaurant && state.ordersToTreatCount > 0 ? `
+    <button class="orders-treat-card" data-open-restaurant-orders>
+      <span class="orders-treat-icon" aria-hidden="true">🔔</span>
+      <span><strong>${fr ? "Commandes à traiter" : "Orders to handle"} · ${state.ordersToTreatCount}</strong>
+      <small>${state.newOrdersCount > 0
+        ? (fr ? state.newOrdersCount + " nouvelle(s) à accepter. Appuie ici, tu arrives directement sur la commande."
+              : state.newOrdersCount + " new to accept. Tap here to go straight to the order.")
+        : (fr ? "Appuie ici pour continuer : préparer, prête, terminée."
+              : "Tap here to continue: prepare, ready, complete.")}</small></span>
+      ${state.newOrdersCount > 0 ? `<em class="orders-treat-badge">${state.newOrdersCount}</em>` : ""}
+      <span class="acc-card-arrow" aria-hidden="true">›</span>
+    </button>` : "";
   const restaurantCard = state.myRestaurant ? `
     <button class="acc-my-restaurant-card" data-nav-go="restaurant">
       <span class="acc-restaurant-icon" aria-hidden="true">🏪</span>
       <span><strong>${fr ? "Mon restaurant" : "My restaurant"}</strong>
       <small>${esc(state.myRestaurant.name)} · ${fr ? "commandes, plats, horaires, QR code" : "orders, dishes, hours, QR code"}</small></span>
+      ${state.newOrdersCount > 0 ? `<em class="orders-treat-badge" data-new-orders-badge>${state.newOrdersCount}</em>` : ""}
       <span class="acc-card-arrow" aria-hidden="true">›</span>
     </button>
     <div class="acc-dishes-row">
@@ -2950,6 +3118,7 @@ function renderAccount() {
       <span class="acc-card-arrow" aria-hidden="true">›</span>
     </button>` : ""}
 
+    ${ordersToTreatCard}
     ${restaurantCard}
 
     <button class="acc-trust" data-info="receipt">
@@ -3056,7 +3225,8 @@ function renderAccount() {
     if (sb) await sb.auth.signOut();
     state.user = null; state.myRestaurant = null; state.myDishes = [];
     clearInterval(state.pollTimer);
-    $("#accountBadge").hidden = true;
+    state.newOrdersCount = 0; state.ordersToTreatCount = 0; state.latestNewOrder = null;
+    updateOrderBadges(); hideOrderAlert();
     renderAccount(); renderHome(); toast(t("logout"));
   });
   refreshMyOrderStatuses();
@@ -3163,7 +3333,11 @@ function openInfoSheet(kind) {
     body = `<h2>🔔 Notifications</h2>` + (state.myRestaurant
       ? `<p>${L("Les nouvelles commandes de ton restaurant sonnent tant que Zangora est ouvert, et s'affichent dans « Commandes du jour ».",
                 "New orders for your restaurant ring while Zangora is open, and appear in “Today's orders”.")}</p>
-         <button class="btn primary full" data-info-go="restaurant">${t("myRestaurant")}</button>`
+         <p>${state.ordersToTreatCount
+           ? L(state.ordersToTreatCount + " commande(s) à traiter. Appuie sur le bouton, tu arrives directement dessus.",
+               state.ordersToTreatCount + " order(s) to handle. Tap the button to go straight to them.")
+           : L("Aucune commande à traiter pour le moment.", "No order to handle right now.")}</p>
+         <button class="btn primary full" data-open-restaurant-orders>${L("Voir mes commandes", "See my orders")}</button>`
       : state.myOrders.length
         ? `<p>${L("Suis l'avancement de tes commandes dans « Mes commandes ».",
                   "Track your orders in “My orders”.")}</p>
@@ -3356,8 +3530,8 @@ async function askAssistant(question) {
              buttons: [btn(L("Ouvrir le scanner", "Open the scanner"), "scan")] };
   }
   if (has("suivi", "suivre", "track", "code de commande", "ma commande", "my order", "commande est ou")) {
-    return { text: L("Après ta commande, garde ton code ZG-XXXX. Dans Compte → Mes commandes, tu vois l'avancement : nouvelle, acceptée, en préparation, prête, terminée. Tu peux aussi retrouver une commande avec ton code et ton numéro WhatsApp.",
-                     "After ordering, keep your ZG-XXXX code. In Account → My orders, you see the progress: new, accepted, being prepared, ready, completed. You can also find an order with your code and WhatsApp number."),
+    return { text: L("Après ta commande, appuie sur « Suivre ma commande » : tu vois l'avancement sans retaper quoi que ce soit : 1 Reçue, 2 Acceptée, 3 Préparation, 4 Prête, 5 Terminée. Sur un autre téléphone, va dans Mes commandes → Retrouver une commande, écris ton code par exemple ZG-AB12 et ton numéro local par exemple 70 00 00 00, sans +226. Restaurant : quand une commande arrive, appuie sur la grande alerte ou sur « Commandes à traiter », tu arrives directement dessus, puis gros bouton Accepter, Préparer, C'est prêt, Terminer.",
+                     "After ordering, tap “Track my order”: you see the progress without typing anything again: 1 Received, 2 Accepted, 3 Preparing, 4 Ready, 5 Completed. On another phone, go to My orders → Find an order, enter your code e.g. ZG-AB12 and your local number e.g. 70 00 00 00, without +226. Restaurants: when an order arrives, tap the big alert or “Orders to handle”, you land straight on it, then the big Accept, Prepare, Ready, Complete button."),
              buttons: [btn(t("myOrders"), "orders")] };
   }
   if (has("payer", "paiement", "pay", "payment", "especes", "cash", "carte bancaire", "mobile money")) {
@@ -3708,6 +3882,7 @@ async function renderRestaurant() {
       <div class="kv"><span class="muted">${fr ? "Téléphone" : "Phone"}</span>
         <strong>${esc(r.whatsapp || "—")}</strong></div>
     </div>
+    <div id="ordersTreatSlot">${ordersTreatCardHTML(fr)}</div>
     <div class="acc-dishes-row rest-big-row">
       <button class="acc-dishes-card" id="bigMyDishes">
         <span class="acc-dishes-icon" aria-hidden="true">🍴</span>
@@ -3732,7 +3907,7 @@ async function renderRestaurant() {
         <label>${fr ? "Frais de livraison (FCFA)" : "Delivery fee (FCFA)"}
           <input name="delivery_fee" type="number" min="0" step="50" value="${r.delivery_fee || 0}"></label>
         <button class="btn primary full" type="submit">${fr ? "Enregistrer" : "Save"}</button>
-      </form>`, true)}
+      </form>`, !(state.focusRestaurantOrders || state.ordersToTreatCount > 0))}
 
     ${accSection("lien", fr ? "Mon lien" : "My link",
       fr ? "Copier et partager ta boutique" : "Copy and share your shop", `
@@ -3770,14 +3945,20 @@ async function renderRestaurant() {
         : `<p class="muted" style="margin-top:10px">${fr ? "Aucun plat pour le moment. Ajoute ton premier plat !" : "No dishes yet. Add your first dish!"}</p>`}`, false, dishes.length || "")}
 
     ${accSection("commandes", fr ? "Commandes du jour" : "Today's orders",
-      fr ? "Son des nouvelles commandes" : "New order sound", `
+      state.newOrdersCount > 0
+        ? (fr ? state.newOrdersCount + " nouvelle(s) commande(s) à accepter" : state.newOrdersCount + " new order(s) to accept")
+        : state.ordersToTreatCount > 0
+        ? (fr ? state.ordersToTreatCount + " commande(s) à traiter" : state.ordersToTreatCount + " order(s) to handle")
+        : (fr ? "Accepter, préparer, prête, terminée" : "Accept, prepare, ready, complete"), `
       <div class="kv"><span>🔔 ${fr ? "Son des nouvelles commandes" : "New order sound"}</span>
         <span class="switch"><input type="checkbox" id="soundToggle" ${state.soundOn ? "checked" : ""}><i></i></span></div>
       <p class="muted small">${fr
-        ? "Le son fonctionne tant que Zangora est ouvert sur ton téléphone."
+        ? "Le son fonctionne tant que Zangora est ouvert sur ton téléphone. La grande alerte reste affichée jusqu'à ce que tu acceptes la commande."
         : "The sound works while Zangora is open on your phone."}</p>
       <button class="btn" id="testSound">${fr ? "Tester le son" : "Test the sound"}</button>
-      <div id="restaurantOrders" style="margin-top:12px"><p class="muted">…</p></div>`)}
+      <div id="restaurantOrders" style="margin-top:12px"><p class="muted">…</p></div>`,
+      Boolean(state.focusRestaurantOrders || state.ordersToTreatCount > 0),
+      state.newOrdersCount || "")}
 
     ${accSection("horaires", fr ? "Horaires d'ouverture" : "Opening hours",
       openInfo.label, `
@@ -3978,7 +4159,8 @@ function bindRestaurant(r, fr) {
     await sb.auth.signOut();
     state.user = null; state.myRestaurant = null; state.myDishes = [];
     clearInterval(state.pollTimer);
-    $("#accountBadge").hidden = true;
+    state.newOrdersCount = 0; state.ordersToTreatCount = 0; state.latestNewOrder = null;
+    updateOrderBadges(); hideOrderAlert();
     renderHome(); showView("account"); toast(t("logout"));
   };
   const setForce = async (value) => {
@@ -4370,15 +4552,73 @@ function videoFrameToDataURL(file, maxSize) {
 }
 
 /* ---------- Commandes du restaurant + son ---------- */
+const ACTIVE_ORDER_STATUSES = ["nouvelle", "acceptee", "en_preparation", "prete"];
+function ordersTreatCardHTML(fr) {
+  if (!state.myRestaurant || !state.ordersToTreatCount) return "";
+  return `<button class="orders-treat-card" data-open-restaurant-orders>
+    <span class="orders-treat-icon" aria-hidden="true">🔔</span>
+    <span><strong>${fr ? "Commandes à traiter" : "Orders to handle"} · ${state.ordersToTreatCount}</strong>
+    <small>${state.newOrdersCount > 0
+      ? (fr ? state.newOrdersCount + " nouvelle(s) à accepter. Appuie ici, tu arrives directement sur la commande."
+            : state.newOrdersCount + " new to accept. Tap here to go straight to the order.")
+      : (fr ? "Appuie ici pour continuer : préparer, prête, terminée."
+            : "Tap here to continue: prepare, ready, complete.")}</small></span>
+    ${state.newOrdersCount > 0 ? `<em class="orders-treat-badge">${state.newOrdersCount}</em>` : ""}
+    <span class="acc-card-arrow" aria-hidden="true">›</span>
+  </button>`;
+}
+function updateOrderBadges() {
+  const badge = $("#accountBadge");
+  if (badge) {
+    badge.textContent = state.newOrdersCount > 9 ? "9+" : String(state.newOrdersCount || "");
+    badge.hidden = !state.newOrdersCount;
+  }
+  $$("[data-new-orders-badge]").forEach((el) => {
+    el.textContent = state.newOrdersCount > 9 ? "9+" : String(state.newOrdersCount || "");
+    el.hidden = !state.newOrdersCount;
+  });
+  const slot = $("#ordersTreatSlot");
+  if (slot) slot.innerHTML = ordersTreatCardHTML(state.lang !== "en");
+}
+function setOrderCounts(orders) {
+  const list = orders || [];
+  state.newOrdersCount = list.filter((o) => o.status === "nouvelle").length;
+  state.ordersToTreatCount = list.filter((o) => ACTIVE_ORDER_STATUSES.includes(o.status)).length;
+  const fresh = list.filter((o) => o.status === "nouvelle")
+    .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0];
+  state.latestNewOrder = fresh || null;
+  updateOrderBadges();
+  if (!state.newOrdersCount) hideOrderAlert();
+  return fresh || null;
+}
+function openRestaurantOrders(orderId) {
+  state.focusRestaurantOrders = true;
+  if (orderId) state.highlightOrderId = orderId;
+  else if (state.latestNewOrder) state.highlightOrderId = state.latestNewOrder.id;
+  /* Le son répétitif s'arrête quand on arrive sur les commandes,
+     mais l'alerte visuelle reste jusqu'à l'acceptation. */
+  clearInterval(state.alertTimer);
+  showView("restaurant");
+  openAccSection("commandes");
+}
 async function loadRestaurantOrders(r) {
   const box = $("#restaurantOrders");
   if (!box || !sb) return;
   const fr = state.lang !== "en";
   const { data, error } = await sb.from("orders")
     .select("*, order_items(*)").eq("restaurant_id", r.id)
-    .order("created_at", { ascending: false }).limit(50);
-  if (error) { box.innerHTML = `<p class="muted">${t("error")}</p>`; return; }
-  const orders = data || [];
+    .order("created_at", { ascending: false }).limit(80);
+  if (error) {
+    box.innerHTML = `<p class="form-error">${fr
+      ? "Les commandes n'ont pas pu se charger. Vérifie ta connexion, puis rouvre Commandes du jour."
+      : "Orders could not load. Check your connection, then reopen Today's orders."}</p>`;
+    return;
+  }
+  const rank = { nouvelle: 0, acceptee: 1, en_preparation: 2, prete: 3, terminee: 4, annulee: 5 };
+  const orders = (data || []).slice().sort((a, b) =>
+    (rank[a.status] ?? 9) - (rank[b.status] ?? 9) ||
+    new Date(b.created_at) - new Date(a.created_at));
+  setOrderCounts(orders);
   const today = new Date().toDateString();
   const todays = orders.filter((o) => new Date(o.created_at).toDateString() === today);
   const statsBox = $("#restaurantStats");
@@ -4394,48 +4634,109 @@ async function loadRestaurantOrders(r) {
       <div class="stat-card"><b>${rating ? "★ " + rating.avg : "—"}</b>${rating ? rating.count + " " + t("reviews").toLowerCase() : (fr ? "Pas encore d'avis" : "No reviews yet")}</div>
     </div>`;
   }
-  box.innerHTML = `
-    <div class="kv"><span>${fr ? "Commandes aujourd'hui" : "Orders today"}</span><strong>${todays.length}</strong></div>
-    <div class="kv"><span>${fr ? "Total aujourd'hui" : "Total today"}</span><strong>${fcfa(todays.reduce((a, o) => a + o.total, 0))}</strong></div>
-    ${orders.length ? orders.map((o) => `<div class="card" style="box-shadow:none;border:1px solid #f0f0f0">
-      <div class="kv"><span><strong>${esc(o.order_code)}</strong> · ${esc(o.customer_name)}<br>
+  const active = orders.filter((o) => ACTIVE_ORDER_STATUSES.includes(o.status));
+  const finished = orders.filter((o) => !ACTIVE_ORDER_STATUSES.includes(o.status));
+  const orderCard = (o) => {
+    const phoneDigits = String(o.customer_phone || "").replace(/[^\d+]/g, "");
+    const waDigits = phoneDigits.replace(/\D/g, "");
+    return `<article class="card rest-order-card ${o.status === "nouvelle" ? "is-new" : ""} ${state.highlightOrderId === o.id ? "is-highlight" : ""}"
+      id="rest-order-${o.id}" style="box-shadow:none">
+      <div class="rest-order-head">
+        <span><strong>${esc(o.order_code)}</strong> · ${esc(o.customer_name || "")}<br>
         <span class="muted small">${new Date(o.created_at).toLocaleString(fr ? "fr-FR" : "en-GB")} ·
-        ${o.mode === "livraison" ? t("delivery") : t("pickup")}</span></span>
-        <span class="status-pill ${o.status === "terminee" || o.status === "prete" ? "done" : o.status === "annulee" ? "cancel" : ""}">${t("status_" + o.status)}</span></div>
-      ${(o.order_items || []).map((i) => `<div class="kv"><span>${i.quantity} × ${esc(i.dish_name)}</span><span>${fcfa(i.unit_price * i.quantity)}</span></div>`).join("")}
-      <div class="kv total"><span>${t("total")}</span><span>${fcfa(o.total)}</span></div>
-      ${o.address ? `<p class="muted small">📍 ${esc(o.address)}</p>` : ""}
+        ${o.mode === "livraison" ? "🛵 " + t("delivery") : "🏃 " + t("pickup")}</span></span>
+        <span class="status-pill ${o.status === "terminee" || o.status === "prete" ? "done" : o.status === "annulee" ? "cancel" : ""}">${t("status_" + o.status)}</span>
+      </div>
+      <div class="order-steps">${orderStepsHTML(o.status, fr)}</div>
+      ${(o.order_items || []).length
+        ? (o.order_items || []).map((i) => `<div class="kv"><span>${i.quantity} × ${esc(i.dish_name)}</span><span>${fcfa(i.unit_price * i.quantity)}</span></div>`).join("")
+        : `<p class="muted small">${fr ? "Plats non détaillés pour cette commande." : "Dishes not detailed for this order."}</p>`}
+      <div class="kv total"><span>${t("total")} ${fr ? "à recevoir" : "to receive"}</span><span>${fcfa(o.total)}</span></div>
+      ${o.address ? `<p class="rest-order-address">📍 ${esc(o.address)}</p>` : ""}
       ${o.note ? `<p class="muted small">📝 ${esc(o.note)}</p>` : ""}
-      <div class="row-gap">
-        <a class="btn small-btn" href="tel:${esc(o.customer_phone.replace(/[^\d+]/g, ""))}">📞 ${esc(o.customer_phone)}</a>
-        ${nextStatusButton(o, fr)}
+      ${nextStatusButton(o, fr)}
+      <div class="row-gap rest-order-actions">
+        <a class="btn small-btn" href="tel:${esc(phoneDigits)}">📞 ${esc(o.customer_phone || "")}</a>
+        ${waDigits ? `<a class="btn small-btn" target="_blank" rel="noopener"
+          href="https://wa.me/${esc(waDigits)}?text=${encodeURIComponent((fr ? "Bonjour, c'est " : "Hello, this is ") + r.name + (fr ? " pour ta commande " : " about your order ") + o.order_code)}">💬 WhatsApp</a>` : ""}
         ${o.status !== "terminee" && o.status !== "annulee"
           ? `<button class="btn small-btn danger" data-order-cancel="${o.id}">${fr ? "Annuler" : "Cancel"}</button>` : ""}
-      </div></div>`).join("")
-    : `<p class="muted">${fr ? "Aucune commande pour le moment." : "No orders yet."}</p>`}`;
+      </div></article>`;
+  };
+  box.innerHTML = `
+    <div class="rest-orders-summary">
+      <strong>${state.ordersToTreatCount
+        ? (fr ? state.ordersToTreatCount + " commande(s) à traiter" : state.ordersToTreatCount + " order(s) to handle")
+        : (fr ? "Aucune commande à traiter" : "No order to handle")}</strong>
+      <span>${fr ? "Aujourd'hui : " + todays.length + " commande(s) · " + fcfa(todays.reduce((a, o) => a + o.total, 0))
+                 : "Today: " + todays.length + " order(s) · " + fcfa(todays.reduce((a, o) => a + o.total, 0))}</span>
+    </div>
+    ${active.length ? `<h3 class="rest-orders-title">🔔 ${fr ? "À traiter maintenant" : "Handle now"}</h3>` + active.map(orderCard).join("") : ""}
+    ${finished.length ? `<h3 class="rest-orders-title">${fr ? "Terminées et annulées" : "Completed and cancelled"}</h3>` + finished.slice(0, 20).map(orderCard).join("") : ""}
+    ${!orders.length ? `<div class="empty"><span class="empty-icon">🧾</span>${fr
+      ? "Aucune commande pour le moment. Quand un client commande, elle apparaît ici en haut, avec un gros bouton Accepter."
+      : "No orders yet. When a customer orders, it appears here at the top, with a big Accept button."}</div>` : ""}`;
   $$("#restaurantOrders [data-order-next]").forEach((b) =>
-    b.onclick = () => updateOrderStatus(b.dataset.orderNext, b.dataset.next, r));
+    b.onclick = () => updateOrderStatus(b.dataset.orderNext, b.dataset.next, r, b));
   $$("#restaurantOrders [data-order-cancel]").forEach((b) =>
     b.onclick = () => {
-      if (confirm(fr ? "Annuler cette commande ?" : "Cancel this order?"))
-        updateOrderStatus(b.dataset.orderCancel, "annulee", r);
+      if (confirm(fr ? "Annuler cette commande ? Le client verra « Annulée » dans son suivi."
+                     : "Cancel this order? The customer will see “Cancelled” in tracking."))
+        updateOrderStatus(b.dataset.orderCancel, "annulee", r, b);
     });
+  if (state.focusRestaurantOrders) {
+    openAccSection("commandes");
+    const target = state.highlightOrderId && document.getElementById("rest-order-" + state.highlightOrderId);
+    setTimeout(() => {
+      const el = target || box.querySelector(".rest-order-card.is-new") || box;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 180);
+    state.focusRestaurantOrders = false;
+  }
 }
 function nextStatusButton(o, fr) {
   const flow = {
-    nouvelle: ["acceptee", fr ? "Accepter" : "Accept"],
-    acceptee: ["en_preparation", fr ? "Préparer" : "Prepare"],
-    en_preparation: ["prete", fr ? "Prête" : "Ready"],
-    prete: ["terminee", fr ? "Terminée" : "Complete"]
+    nouvelle: ["acceptee", fr ? "✅ Accepter la commande" : "✅ Accept the order"],
+    acceptee: ["en_preparation", fr ? "🍳 Préparer la commande" : "🍳 Start preparing"],
+    en_preparation: ["prete", fr ? "🛎️ C'est prêt" : "🛎️ It is ready"],
+    prete: ["terminee", fr ? "✔️ Terminer la commande" : "✔️ Complete the order"]
   };
   const next = flow[o.status];
   if (!next) return "";
-  return `<button class="btn small-btn primary" data-order-next="${o.id}" data-next="${next[0]}">${next[1]}</button>`;
+  return `<button class="btn primary full rest-order-next" data-order-next="${o.id}" data-next="${next[0]}">${next[1]}</button>
+    <p class="muted small rest-order-next-hint">${fr
+      ? "Un seul appui, puis le client voit l'avancement dans son suivi."
+      : "One tap, then the customer sees the progress in tracking."}</p>`;
 }
-async function updateOrderStatus(id, status, r) {
-  await sb.from("orders").update({ status, updated_at: new Date().toISOString() }).eq("id", id);
-  stopOrderAlert();
-  loadRestaurantOrders(r);
+async function updateOrderStatus(id, status, r, btn) {
+  const fr = state.lang !== "en";
+  if (btn) { btn.disabled = true; btn.textContent = fr ? "Enregistrement…" : "Saving…"; }
+  const { data, error } = await sb.from("orders")
+    .update({ status, updated_at: new Date().toISOString() }).eq("id", id).select("id");
+  if (error || !data || !data.length) {
+    console.error("Zangora statut commande:", error && (error.code || error.message));
+    toast(fr ? "Le statut n'a pas pu être enregistré. Vérifie ta connexion, puis réessaie."
+             : "The status could not be saved. Check your connection, then try again.");
+    loadRestaurantOrders(r);
+    return;
+  }
+  const messages = fr ? {
+    acceptee: "Commande acceptée. Quand tu commences, appuie sur Préparer.",
+    en_preparation: "Préparation commencée. Le client le voit dans son suivi.",
+    prete: "Commande prête. Contacte le client pour le retrait ou la livraison.",
+    terminee: "Commande terminée. Merci !",
+    annulee: "Commande annulée."
+  } : {
+    acceptee: "Order accepted. When you start, tap Prepare.",
+    en_preparation: "Preparation started. The customer can see it in tracking.",
+    prete: "Order ready. Contact the customer for pickup or delivery.",
+    terminee: "Order completed. Thank you!",
+    annulee: "Order cancelled."
+  };
+  toast(messages[status] || (fr ? "Statut enregistré" : "Status saved"));
+  state.highlightOrderId = id;
+  await loadRestaurantOrders(r);
+  checkNewOrders(false);
 }
 function playBell() {
   try {
@@ -4454,43 +4755,63 @@ function playBell() {
     });
   } catch (e) { /* navigateur sans son */ }
 }
-function stopOrderAlert() {
+function hideOrderAlert() {
   clearInterval(state.alertTimer);
-  $("#newOrderAlert").hidden = true;
-  $("#accountBadge").hidden = true;
+  const box = $("#newOrderAlert");
+  if (box) box.hidden = true;
 }
-function startOrderPolling() {
-  clearInterval(state.pollTimer);
+function stopOrderAlert() { hideOrderAlert(); }
+function showNewOrderAlert(order) {
+  const fr = state.lang !== "en";
+  const alertBox = $("#newOrderAlert");
+  if (!alertBox || !order) return;
+  const count = (order.order_items || []).reduce((a, i) => a + (i.quantity || 0), 0);
+  alertBox.innerHTML = `<button type="button" class="order-alert-btn" id="openNewOrder">
+    <span class="order-alert-icon" aria-hidden="true">🔔</span>
+    <span class="order-alert-copy"><strong>${state.newOrdersCount > 1
+      ? (fr ? state.newOrdersCount + " nouvelles commandes à accepter" : state.newOrdersCount + " new orders to accept")
+      : (fr ? "Nouvelle commande à accepter" : "New order to accept")} ${esc(order.order_code || "")}</strong>
+    <small>${count ? count + (fr ? " plat(s) · " : " dish(es) · ") : ""}${fcfa(order.total)} · ${fr
+      ? "Appuie ici : tu arrives directement sur la commande, puis sur Accepter."
+      : "Tap here: you go straight to the order, then tap Accept."}</small></span>
+    <span class="order-alert-go">${fr ? "Voir ›" : "See ›"}</span></button>`;
+  alertBox.hidden = false;
+  $("#openNewOrder").onclick = () => openRestaurantOrders(order.id);
+}
+async function checkNewOrders(withSound) {
   if (!sb || !state.myRestaurant) return;
-  const check = async () => {
-    if (!state.myRestaurant) return;
-    const { data } = await sb.from("orders")
-      .select("id, order_code, total, order_items(quantity)")
-      .eq("restaurant_id", state.myRestaurant.id).eq("status", "nouvelle");
-    const fresh = (data || []).filter((o) => !state.seenOrderIds.has(o.id));
-    if (!fresh.length) return;
+  const { data, error } = await sb.from("orders")
+    .select("id, order_code, total, status, created_at, order_items(quantity)")
+    .eq("restaurant_id", state.myRestaurant.id)
+    .in("status", ACTIVE_ORDER_STATUSES)
+    .order("created_at", { ascending: false }).limit(80);
+  if (error) return;
+  const orders = data || [];
+  const before = state.newOrdersCount + "/" + state.ordersToTreatCount;
+  const fresh = orders.filter((o) => o.status === "nouvelle" && !state.seenOrderIds.has(o.id));
+  const latest = setOrderCounts(orders);
+  const changed = before !== state.newOrdersCount + "/" + state.ordersToTreatCount;
+  if (!latest) return;
+  showNewOrderAlert(latest);
+  if (fresh.length) {
     fresh.forEach((o) => state.seenOrderIds.add(o.id));
     localStorage.setItem("zangora_seen_orders", JSON.stringify(Array.from(state.seenOrderIds).slice(-200)));
-    const o = fresh[0];
-    const count = (o.order_items || []).reduce((a, i) => a + i.quantity, 0);
-    const fr = state.lang !== "en";
-    const alertBox = $("#newOrderAlert");
-    alertBox.innerHTML = `🔔 <strong>${fr ? "Nouvelle commande" : "New order"} ${esc(o.order_code)}</strong>
-      · ${count} ${fr ? "plat(s)" : "dish(es)"} · ${fcfa(o.total)}
-      <button class="btn small-btn" style="float:right;background:#fff" id="openNewOrder">${fr ? "Ouvrir" : "Open"}</button>`;
-    alertBox.hidden = false;
-    $("#accountBadge").hidden = false;
-    $("#openNewOrder").onclick = () => { stopOrderAlert(); showView("restaurant"); };
-    if (state.soundOn) {
+    if (withSound !== false && state.soundOn) {
       playBell();
       if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
       clearInterval(state.alertTimer);
       state.alertTimer = setInterval(() => { if (state.soundOn) playBell(); }, 6000);
     }
-    if (!$("#view-restaurant").hidden) loadRestaurantOrders(state.myRestaurant);
-  };
-  check();
-  state.pollTimer = setInterval(check, 10000);
+  }
+  if ((fresh.length || changed) && !$("#view-restaurant").hidden && $("#restaurantOrders"))
+    loadRestaurantOrders(state.myRestaurant);
+  if ((fresh.length || changed) && !$("#view-account").hidden) renderAccount();
+}
+function startOrderPolling() {
+  clearInterval(state.pollTimer);
+  if (!sb || !state.myRestaurant) return;
+  checkNewOrders(true);
+  state.pollTimer = setInterval(() => checkNewOrders(true), 10000);
 }
 
 /* ---------- Tableau administrateur (Aziz seul) ---------- */
@@ -5092,7 +5413,17 @@ function showView(name) {
       (name === "shop" && b.dataset.nav === "boutique")));
   if (name === "boutique") renderBoutique();
   if (name === "cart") renderCart();
-  if (name === "orders") renderOrders();
+  if (name === "orders") {
+    renderOrders();
+    clearInterval(state.clientOrderTimer);
+    state.clientOrderTimer = setInterval(() => {
+      if ($("#view-orders").hidden) { clearInterval(state.clientOrderTimer); return; }
+      orderStatusFetchAt = 0;
+      refreshMyOrderStatuses().then((changed) => {
+        if (changed && !$("#view-orders").hidden) renderOrders();
+      });
+    }, 15000);
+  }
   if (name === "account") renderAccount();
   if (name === "restaurant") renderRestaurant();
   if (name === "admin") renderAdmin();
@@ -5196,7 +5527,7 @@ function init() {
   $("#searchCamera").onclick = openScanner;
   $("#topCart").onclick = () => showView("cart");
   $("#topBell").onclick = () => {
-    if (state.myRestaurant) showView("restaurant");
+    if (state.myRestaurant) openRestaurantOrders();
     else if (state.myOrders.length) showView("orders");
     else toast(homeText("Aucune notification pour le moment.", "No notifications yet."));
   };
@@ -5416,6 +5747,12 @@ function init() {
     if (dish) { openDish(dish.dataset.dish); return; }
     const back = e.target.closest("[data-back]");
     if (back) showView("home");
+    const openRestOrders = e.target.closest("[data-open-restaurant-orders]");
+    if (openRestOrders) {
+      $("#legalModal").hidden = true;
+      openRestaurantOrders();
+      return;
+    }
     const navGo = e.target.closest("[data-nav-go]");
     if (navGo) showView(navGo.dataset.navGo);
     const review = e.target.closest("[data-review]");

@@ -106,6 +106,20 @@ dans Cloudflare Pages → **Custom domains**, sans refaire le site.
 5. Passe une commande test depuis l'autre téléphone : tous les
    restaurants reçoivent les commandes directement dans Zangora, même
    en Essentiel gratuit. Écoute la cloche des nouvelles commandes.
+6. Sur ton téléphone restaurant, appuie sur la grande alerte ou sur
+   « Commandes à traiter » : tu arrives directement sur la commande.
+   Gros bouton : Accepter, puis Préparer, puis C'est prêt, puis Terminer.
+7. Sur l'autre téléphone, appuie sur « Suivre ma commande ». Sur un
+   troisième téléphone, Mes commandes → Retrouver une commande :
+   code par exemple ZG-AB12 et numéro local par exemple 70 00 00 00,
+   sans +226, ça doit retrouver la commande.
+
+## Suivi tolérant (une fois, dans Supabase)
+
+Le site essaie déjà les variantes du numéro, donc le suivi marche
+sans cette étape. Pour rendre aussi la base tolérante : Supabase →
+**SQL Editor** → **New query**, colle tout le fichier
+`supabase/suivi.sql`, puis **Run**. On peut le relancer sans danger.
 
 ## Bon à savoir
 
