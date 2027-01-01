@@ -1439,3 +1439,6 @@ body.quartier-locked{overflow:hidden}
 .boutique-photo-wrap .photo-fallback-wrap{height:178px}
 @media(max-width:640px){.boutique-photo-wrap .photo-fallback-wrap{height:158px}}
 .cart-reco-card .photo-fallback-wrap{aspect-ratio:1.18}
+.cart-success-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:6px 0 2px}
+.cart-success-actions .btn{flex:1;min-width:140px}
+.copy-code-btn{display:block;margin-top:7px;padding:6px 12px;font-size:13px}

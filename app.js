@@ -1783,6 +1783,43 @@ function normalizeCheckoutPhone(countryCode, rawPhone) {
     digits = digits.slice(1);
   return { digits, full: countryCode + digits, valid: digits.length === expected };
 }
+async function copyTextToClipboard(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+    throw new Error("clipboard unavailable");
+  } catch (e) {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.readOnly = true;
+    ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select(); ta.setSelectionRange(0, text.length);
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (err) {}
+    ta.remove();
+    return ok;
+  }
+}
+function checkoutErrorMessage(error, fr) {
+  const code = String((error && error.code) || "");
+  const msg = String((error && error.message) || "").toLowerCase();
+  if (!navigator.onLine || msg.includes("failed to fetch") || msg.includes("network"))
+    return fr ? "Pas de connexion pour envoyer la commande. Vérifie ton internet, ton panier est toujours là, puis réessaie."
+              : "No connection to send the order. Check your internet, your cart is still here, then try again.";
+  if (code === "23503")
+    return fr ? "Un plat du panier n'est plus disponible chez ce restaurant. Retourne au panier, retire-le, puis réessaie."
+              : "A dish in your cart is no longer available at this restaurant. Go back to the cart, remove it, then try again.";
+  if (code === "23514" || code === "22P02")
+    return fr ? "Une information de la commande n'est pas acceptée. Vérifie ton nom, ton numéro et ton adresse, puis réessaie."
+              : "Some order information was not accepted. Check your name, number and address, then try again.";
+  if (code === "42501" || msg.includes("row-level security") || msg.includes("permission denied"))
+    return fr ? "Le restaurant ne peut pas recevoir de commande pour le moment. Ton panier est gardé, réessaie dans quelques minutes ou appelle le restaurant."
+              : "The restaurant cannot receive orders right now. Your cart is saved, try again in a few minutes or call the restaurant.";
+  return fr ? "La commande n'a pas pu partir pour le moment. Ton panier est toujours là, vérifie ta connexion puis réessaie."
+            : "The order could not be sent right now. Your cart is still here, check your connection then try again.";
+}
 function openCheckout(restaurantId) {
   const fr = state.lang !== "en";
   const r = restaurantById(restaurantId);
@@ -1875,33 +1912,51 @@ function openCheckout(restaurantId) {
     const btn = form.querySelector("button[type=submit]");
     btn.disabled = true;
     btn.textContent = fr ? "Envoi de la commande…" : "Sending your order…";
-    const code = "ZG-" + Math.random().toString(36).slice(2, 6).toUpperCase();
-    const { data: order, error } = await sb.from("orders").insert({
-      restaurant_id: restaurantId, order_code: code,
-      customer_name: name, customer_phone: phone.full,
-      mode, address: mode === "livraison" ? address : null,
-      note: [String(f.get("note") || "").trim(),
-        ...lines.filter((l) => l.note).map((l) => l.dish.name + " : " + l.note)]
-        .filter(Boolean).join(" | ") || null,
-      subtotal: totals.subtotal, delivery_fee: totals.deliveryFee, total: totals.total
-    }).select().single();
-    if (error || !order) {
+    /* IMPORTANT RLS : un client sans compte peut INSÉRER une commande,
+       mais il n'a pas le droit de la RELIRE (seuls le restaurant et
+       l'admin lisent orders). Donc aucun .select() après l'insert,
+       sinon Supabase refuse le retour et la commande semble échouer.
+       On génère l'id ici, et le suivi passe par get_order_by_code. */
+    const newCode = () => "ZG-" + Array.from(crypto.getRandomValues(new Uint8Array(4)))
+      .map((n) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[n % 32]).join("");
+    let code = newCode();
+    let orderId = null;
+    let lastError = null;
+    for (let attempt = 0; attempt < 4 && !orderId; attempt++) {
+      const candidateId = crypto.randomUUID();
+      const { error } = await sb.from("orders").insert({
+        id: candidateId,
+        restaurant_id: restaurantId, order_code: code,
+        customer_name: name, customer_phone: phone.full,
+        mode, address: mode === "livraison" ? address : null,
+        note: [String(f.get("note") || "").trim(),
+          ...lines.filter((l) => l.note).map((l) => l.dish.name + " : " + l.note)]
+          .filter(Boolean).join(" | ") || null,
+        subtotal: totals.subtotal, delivery_fee: totals.deliveryFee, total: totals.total
+      });
+      if (!error) { orderId = candidateId; break; }
+      lastError = error;
+      console.error("Zangora commande:", error.code || "", error.message || error);
+      /* Collision du code ZG-XXXX : nouveau code et on réessaie. */
+      if (error.code === "23505") { code = newCode(); continue; }
+      break;
+    }
+    if (!orderId) {
       btn.disabled = false;
       btn.textContent = `${t("orderNow")} · ${fcfa(totals.total)}`;
-      showError(t("error"));
+      showError(checkoutErrorMessage(lastError, fr));
       return;
     }
     const items = lines.map(({ dish, qty }) => ({
-      order_id: order.id, dish_id: dish.id, dish_name: dish.name,
+      order_id: orderId, dish_id: dish.id, dish_name: dish.name,
       unit_price: dish.price, quantity: qty
     }));
     const { error: itemsError } = await sb.from("order_items").insert(items);
     if (itemsError) {
+      console.error("Zangora lignes commande:", itemsError.code || "", itemsError.message || itemsError);
       btn.disabled = false;
       btn.textContent = `${t("orderNow")} · ${fcfa(totals.total)}`;
-      showError(fr
-        ? "La commande n'a pas pu être terminée. Ton panier est toujours là, réessaie."
-        : "The order could not be completed. Your cart is still here, please try again.");
+      showError(checkoutErrorMessage(itemsError, fr));
       return;
     }
 
@@ -1918,13 +1973,30 @@ function openCheckout(restaurantId) {
         <div class="cart-success-icon">✅</div>
         <h2>${t("orderPlaced")}</h2>
         <p class="cart-success-code">${code}</p>
-        <p class="muted">${t("trackHint")}</p>
+        <p class="muted">${fr
+          ? "Sans compte, garde ce code pour suivre ton plat. Tu peux le copier directement :"
+          : "No account needed, keep this code to track your food. You can copy it directly:"}</p>
+        <div class="cart-success-actions">
+          <button class="btn primary" id="copyOrderCode">📋 ${fr ? "Copier le code" : "Copy the code"}</button>
+          <button class="btn" id="shareOrderCode">↗ ${fr ? "Partager" : "Share"}</button>
+        </div>
         <p class="muted small">${fr
           ? "Paie directement au restaurant. Le suivi commence dès qu'il accepte."
           : "Pay the restaurant directly. Tracking starts as soon as it accepts."}</p>
-        <button class="btn primary full" id="goTrack">${t("myOrders")}</button>
+        <button class="btn primary full" id="goTrack">${fr ? "Suivre ma commande" : "Track my order"}</button>
         <button class="btn full" id="stayCart">${fr ? "Retour au panier" : "Back to cart"}</button>
       </div>`;
+    $("#copyOrderCode").onclick = async (ev) => {
+      const ok = await copyTextToClipboard(code);
+      ev.currentTarget.textContent = ok
+        ? "✓ " + (fr ? "Code copié" : "Code copied")
+        : code;
+      toast(ok ? (fr ? "Code copié : " : "Code copied: ") + code
+               : (fr ? "Copie ce code : " : "Copy this code: ") + code);
+    };
+    $("#shareOrderCode").onclick = () => shareText(
+      (fr ? "Ma commande Zangora " : "My Zangora order ") + code,
+      location.origin + location.pathname);
     $("#goTrack").onclick = () => { $("#formModal").hidden = true; showView("orders"); };
     $("#stayCart").onclick = () => { $("#formModal").hidden = true; renderCart(); };
     renderCart();
@@ -1951,7 +2023,8 @@ async function renderOrders() {
   $("#ordersContent").innerHTML = filterChips + `
     ${mine.length ? mine.map((o, i) => `<div class="card" id="myOrder-${i}">
         <div class="kv"><span><strong>${esc(o.restaurant || "")}</strong><br>
-          <span class="muted small">${esc(o.code)} · ${fcfa(o.total)}</span></span>
+          <span class="muted small">${esc(o.code)} · ${fcfa(o.total)}</span>
+          <button class="btn copy-code-btn" data-copy-code="${esc(o.code)}">📋 ${fr ? "Copier le code" : "Copy code"}</button></span>
           <span class="status-pill" data-status>…</span></div>
         <div data-track></div>
       </div>`).join("")
@@ -5410,6 +5483,17 @@ function init() {
     if (favDish) { e.stopPropagation(); toggleFavDish(favDish.dataset.favDish); return; }
     const followRest = e.target.closest("[data-follow-rest]");
     if (followRest) { toggleFollowRestaurant(followRest.dataset.followRest); return; }
+    const copyCodeBtn = e.target.closest("[data-copy-code]");
+    if (copyCodeBtn) {
+      const fr = state.lang !== "en";
+      copyTextToClipboard(copyCodeBtn.dataset.copyCode).then((ok) => {
+        copyCodeBtn.textContent = ok ? "✓ " + (fr ? "Code copié" : "Code copied")
+                                     : copyCodeBtn.dataset.copyCode;
+        toast(ok ? (fr ? "Code copié : " : "Code copied: ") + copyCodeBtn.dataset.copyCode
+                 : (fr ? "Copie ce code : " : "Copy this code: ") + copyCodeBtn.dataset.copyCode);
+      });
+      return;
+    }
     const orderFilterBtn = e.target.closest("[data-order-filter]");
     if (orderFilterBtn) { openOrdersFiltered(orderFilterBtn.dataset.orderFilter); return; }
     const changeEmailBtn = e.target.closest("[data-change-email]");
