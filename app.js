@@ -198,6 +198,9 @@ const state = {
   user: null,
   myRestaurant: null,
   cart: JSON.parse(localStorage.getItem("zangora_cart") || "[]"),
+  cartModes: (() => { try { return JSON.parse(localStorage.getItem("zangora_cart_modes") || "{}"); }
+    catch (e) { return {}; } })(),
+  lastRemovedCart: null,
   myOrders: JSON.parse(localStorage.getItem("zangora_my_orders") || "[]"),
   seenOrderIds: new Set(JSON.parse(localStorage.getItem("zangora_seen_orders") || "[]")),
   soundOn: localStorage.getItem("zangora_sound") !== "off",
@@ -305,6 +308,8 @@ async function loadData() {
   if (!dRes.error) state.dishes = dRes.data || [];
   if (!revRes.error) state.reviews = revRes.data || [];
   renderHome();
+  if (!$("#view-boutique").hidden) renderBoutique();
+  if (!$("#view-cart").hidden) renderCart();
   if (state.scanOpen) renderScannerList();
 }
 const restaurantById = (id) => state.restaurants.find((r) => r.id === id);
@@ -1045,12 +1050,39 @@ function openDish(id) {
 
 /* ---------- Panier ---------- */
 function saveCart() { localStorage.setItem("zangora_cart", JSON.stringify(state.cart)); }
+function saveCartModes() {
+  localStorage.setItem("zangora_cart_modes", JSON.stringify(state.cartModes || {}));
+}
+function newCartLineId() {
+  return "l" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+function ensureCartLineIds() {
+  let changed = false;
+  state.cart = (Array.isArray(state.cart) ? state.cart : []).filter((line) =>
+    line && line.dishId && Number(line.qty) > 0).map((line) => {
+      const clean = {
+        id: line.id || newCartLineId(),
+        dishId: line.dishId,
+        qty: Math.min(50, Math.max(1, Math.floor(Number(line.qty) || 1))),
+        note: String(line.note || "").slice(0, 240)
+      };
+      if (!line.id || clean.qty !== line.qty || clean.note !== (line.note || "")) changed = true;
+      return clean;
+    });
+  if (changed) saveCart();
+  return state.cart;
+}
 function addToCart(dishId, qty, note) {
-  const line = state.cart.find((x) => x.dishId === dishId && (x.note || "") === (note || ""));
-  if (line) line.qty += qty; else state.cart.push({ dishId, qty, note: note || "" });
+  ensureCartLineIds();
+  const cleanNote = String(note || "").trim().slice(0, 240);
+  const line = state.cart.find((x) => x.dishId === dishId && (x.note || "") === cleanNote);
+  if (line) line.qty = Math.min(50, line.qty + qty);
+  else state.cart.push({ id: newCartLineId(), dishId, qty: Math.min(50, qty), note: cleanNote });
   saveCart(); updateCartBadge(); toast(t("added"));
 }
-function cartCount() { return state.cart.reduce((a, x) => a + x.qty, 0); }
+function cartCount() {
+  return ensureCartLineIds().reduce((a, x) => a + x.qty, 0);
+}
 function updateCartBadge() {
   const n = cartCount();
   ["#cartBadge", "#homeCartBadge"].forEach((selector) => {
@@ -1059,110 +1091,398 @@ function updateCartBadge() {
   });
 }
 function cartGroups() {
+  ensureCartLineIds();
   const groups = {};
   for (const line of state.cart) {
     const d = dishById(line.dishId);
     if (!d) continue;
-    (groups[d.restaurant_id] = groups[d.restaurant_id] || []).push({ dish: d, qty: line.qty, note: line.note || "" });
+    (groups[d.restaurant_id] = groups[d.restaurant_id] || []).push({
+      id: line.id, dish: d, qty: line.qty, note: line.note || ""
+    });
   }
   return groups;
 }
+function cartModeFor(r) {
+  if (!r || !r.delivery_enabled) return "retrait";
+  const saved = state.cartModes && state.cartModes[r.id];
+  if (saved === "livraison" || saved === "retrait") return saved;
+  return state.mode === "livraison" ? "livraison" : "retrait";
+}
+function cartGroupTotals(lines, r, mode) {
+  const subtotal = (lines || []).reduce((sum, x) =>
+    sum + (Number(x.dish && x.dish.price) || 0) * (Number(x.qty) || 0), 0);
+  const deliveryFee = mode === "livraison" && r && r.delivery_enabled
+    ? Math.max(0, Number(r.delivery_fee) || 0) : 0;
+  return { subtotal, deliveryFee, total: subtotal + deliveryFee };
+}
+function cartRecommendations(limit) {
+  const inCart = new Set(ensureCartLineIds().map((x) => x.dishId));
+  return state.dishes
+    .filter((d) => restaurantById(d.restaurant_id) && !inCart.has(d.id))
+    .map((d) => ({ dish: d, pct: promoPct(d), rating: dishRating(d),
+      open: openStatus(restaurantById(d.restaurant_id)).open }))
+    .sort((a, b) =>
+      (b.pct > 0) - (a.pct > 0) ||
+      b.pct - a.pct ||
+      ((b.rating && b.rating.count) || 0) - ((a.rating && a.rating.count) || 0) ||
+      Number((b.rating && b.rating.avg) || 0) - Number((a.rating && a.rating.avg) || 0) ||
+      b.open - a.open)
+    .slice(0, limit || 6)
+    .map((x) => x.dish);
+}
+function cartRecoCardHTML(d) {
+  const pct = promoPct(d);
+  const photo = d.photo_url
+    ? `<img class="cart-reco-photo" src="${esc(d.photo_url)}" alt="${esc(d.name)}" loading="lazy">`
+    : `<div class="cart-reco-photo cart-reco-photo-empty" aria-hidden="true">${CATEGORY_ICONS[d.category] || "🍛"}</div>`;
+  return `<article class="cart-reco-card" data-dish="${d.id}" role="button" tabindex="0"
+      aria-label="${esc(d.name)}">
+    ${pct ? `<span class="promo-badge">-${pct} %</span>` : ""}
+    ${photo}
+    <div class="cart-reco-body">
+      <div class="cart-reco-name">${esc(d.name)}</div>
+      <div class="cart-reco-foot">
+        <span class="cart-reco-prices"><span class="price">${fcfa(d.price)}</span>${pct
+          ? `<span class="old-price">${fcfa(d.old_price)}</span>` : ""}</span>
+        <button class="plus-btn" data-add="${d.id}"
+          aria-label="${t("add")} ${esc(d.name)}">+</button>
+      </div>
+    </div>
+  </article>`;
+}
+function cartUndoHTML() {
+  const removed = state.lastRemovedCart;
+  if (!removed) return "";
+  const dish = dishById(removed.line.dishId);
+  const fr = state.lang !== "en";
+  return `<div class="cart-undo" role="status">
+    <span>${fr ? "Plat retiré" : "Dish removed"}${dish ? ` : ${esc(dish.name)}` : ""}</span>
+    <button data-cart-undo>${fr ? "Annuler" : "Undo"}</button>
+    <button class="cart-undo-close" data-cart-undo-close
+      aria-label="${fr ? "Fermer" : "Close"}">×</button>
+  </div>`;
+}
+function removeCartLine(lineId) {
+  ensureCartLineIds();
+  const index = state.cart.findIndex((x) => x.id === lineId);
+  if (index < 0) return;
+  const [line] = state.cart.splice(index, 1);
+  state.lastRemovedCart = { line, index };
+  saveCart(); updateCartBadge(); renderCart();
+}
 function renderCart() {
+  const fr = state.lang !== "en";
   const groups = cartGroups();
-  const ids = Object.keys(groups);
+  const ids = Object.keys(groups).filter((rid) => restaurantById(rid));
+  const title = $("#view-cart .view-title");
+  const section = $("#view-cart");
+  if (title) title.hidden = !ids.length;
+  if (section) section.classList.toggle("cart-has-items", Boolean(ids.length));
+
   if (!ids.length) {
-    $("#cartContent").innerHTML = `<div class="empty"><span class="empty-icon">🛒</span>${t("emptyCart")}
-      <br><button class="btn primary" data-nav-go="home">${state.lang === "en" ? "See the dishes" : "Voir les plats"}</button></div>`;
+    const recommendations = cartRecommendations(6);
+    $("#cartContent").innerHTML = `
+      ${cartUndoHTML()}
+      <div class="cart-empty-card">
+        <span class="cart-empty-circle" aria-hidden="true">
+          <svg viewBox="0 0 24 24" focusable="false"><path d="M3 4h2l2.2 11.2a1.8 1.8 0 0 0 1.8 1.4h7.9a1.8 1.8 0 0 0 1.8-1.4L20.5 8H6"/><circle cx="9.5" cy="20" r="1.4"/><circle cx="17.5" cy="20" r="1.4"/></svg>
+        </span>
+        <h2>${fr ? "Ton panier est vide" : "Your cart is empty"}</h2>
+        <p>${fr
+          ? "Ajoute des plats depuis l'accueil, ils apparaîtront ici, groupés par restaurant."
+          : "Add dishes from the home page and they will appear here, grouped by restaurant."}</p>
+        <button class="cart-discover-btn" data-nav-go="boutique">
+          ${fr ? "Découvrir les restaurants" : "Discover restaurants"}
+        </button>
+      </div>
+      ${recommendations.length ? `
+        <section class="cart-recommendations" aria-labelledby="cartRecoTitle">
+          <h2 id="cartRecoTitle">${fr ? "Tu aimeras peut-être" : "You may also like"}</h2>
+          <div class="cart-reco-grid">${recommendations.map(cartRecoCardHTML).join("")}</div>
+        </section>` : ""}`;
     return;
   }
-  $("#cartContent").innerHTML = ids.map((rid) => {
+
+  const groupData = ids.map((rid) => {
     const r = restaurantById(rid);
     const lines = groups[rid];
-    const subtotal = lines.reduce((a, x) => a + x.dish.price * x.qty, 0);
-    const fee = state.mode === "livraison" && r.delivery_enabled ? (r.delivery_fee || 0) : 0;
+    const mode = cartModeFor(r);
+    const totals = cartGroupTotals(lines, r, mode);
     const status = openStatus(r);
     const plan = PLANS[r.plan] || PLANS.essentiel;
-    return `<div class="card">
-      <h3 style="margin-top:0">${esc(r.name)}</h3>
-      ${openBadge(r)}
-      ${lines.map(({ dish, qty, note }) => `<div class="cart-line">
-        <div style="flex:1"><strong>${esc(dish.name)}</strong><br>
-          ${note ? `<span class="muted small">📝 ${esc(note)}</span><br>` : ""}
-          <span class="price">${fcfa(dish.price * qty)}</span>
-          <span class="muted small">(${fcfa(dish.price)})</span></div>
-        <span class="qty-ctrl">
-          <button data-cart-minus="${dish.id}">−</button><strong>${qty}</strong>
-          <button data-cart-plus="${dish.id}">+</button>
-        </span></div>`).join("")}
-      <div class="kv"><span>${t("subtotal")}</span><span>${fcfa(subtotal)}</span></div>
-      <div class="kv"><span>${t("deliveryFee")}</span><span>${state.mode === "livraison" ? fcfa(fee) : "—"}</span></div>
-      <div class="kv total"><span>${t("total")}</span><span>${fcfa(subtotal + fee)}</span></div>
-      <p class="muted small">${t("payAtRestaurant")}</p>
-      <div class="coupon-card" style="margin:10px 0;padding:12px">
-        <div><strong>${t("coupons")}</strong><p>${t("couponsSoon")}</p></div>
+    return { rid, r, lines, mode, totals, status, plan,
+      canOrder: status.open && plan.orders };
+  });
+  const stickyGroup = groupData.find((g) => g.canOrder) || groupData[0];
+
+  $("#cartContent").innerHTML = `
+    ${cartUndoHTML()}
+    ${groupData.map(({ rid, r, lines, mode, totals, status, plan, canOrder }, groupIndex) => `
+    <article class="cart-group-card" style="animation-delay:${Math.min(groupIndex, 4) * 55}ms">
+      <header class="cart-restaurant-head">
+        ${avatarHTML(r)}
+        <div class="cart-restaurant-copy">
+          <h3>${esc(r.name)}</h3>
+          <p>${esc(r.quartier || "")}${r.quartier ? ", " : ""}${esc(r.city || "")}</p>
+          ${openBadge(r)}
+        </div>
+        <div class="cart-restaurant-actions">
+          <button class="cart-text-btn" data-shop="${rid}">${t("seeShop")}</button>
+          <button class="cart-clear-btn" data-cart-clear="${rid}"
+            aria-label="${fr ? "Vider ce restaurant" : "Clear this restaurant"}">🗑</button>
+        </div>
+      </header>
+
+      <div class="cart-lines">
+      ${lines.map(({ id, dish, qty, note }) => `
+        <div class="cart-line">
+          ${dish.photo_url
+            ? `<img class="cart-line-photo" src="${esc(dish.photo_url)}" alt="${esc(dish.name)}" loading="lazy">`
+            : `<div class="cart-line-photo cart-line-photo-empty" aria-hidden="true">${CATEGORY_ICONS[dish.category] || "🍛"}</div>`}
+          <div class="cart-line-main">
+            <div class="cart-line-top">
+              <strong>${esc(dish.name)}</strong>
+              <button class="cart-remove-btn" data-cart-remove="${id}"
+                aria-label="${fr ? "Retirer" : "Remove"} ${esc(dish.name)}">🗑</button>
+            </div>
+            <p class="cart-unit-price">${fcfa(dish.price)}${promoPct(dish)
+              ? `<span class="old-price">${fcfa(dish.old_price)}</span>
+                 <span class="cart-promo-mini">-${promoPct(dish)} %</span>` : ""}</p>
+            <label class="cart-note-label">
+              <span>${fr ? "Note pour le restaurant" : "Note for the restaurant"}</span>
+              <input type="text" value="${esc(note)}" data-cart-note="${id}"
+                maxlength="240" autocomplete="off"
+                placeholder="${fr ? "Ex. sans piment" : "E.g. no chilli"}">
+            </label>
+            <div class="cart-line-foot">
+              <span class="qty-ctrl cart-qty" aria-label="${fr ? "Quantité" : "Quantity"}">
+                <button data-cart-minus="${id}" aria-label="−">−</button>
+                <strong>${qty}</strong>
+                <button data-cart-plus="${id}" aria-label="+" ${qty >= 50 ? "disabled" : ""}>+</button>
+              </span>
+              <span class="cart-line-total">${fcfa(dish.price * qty)}</span>
+            </div>
+          </div>
+        </div>`).join("")}
+      </div>
+
+      <div class="cart-mode" role="group" aria-label="${fr ? "Retrait ou livraison" : "Pickup or delivery"}">
+        <button class="${mode === "retrait" ? "active" : ""}"
+          data-cart-mode="${rid}:retrait">🏃 ${t("pickup")}</button>
+        <button class="${mode === "livraison" ? "active" : ""}"
+          data-cart-mode="${rid}:livraison" ${r.delivery_enabled ? "" : "disabled"}>
+          🛵 ${t("delivery")}${r.delivery_enabled
+            ? ` · ${Number(r.delivery_fee) > 0 ? fcfa(r.delivery_fee) : t("free")}`
+            : ` · ${fr ? "non proposée" : "not offered"}`}
+        </button>
+      </div>
+
+      <div class="coupon-card cart-coupon">
+        <div><strong>🎟️ ${t("coupons")}</strong><p>${t("couponsSoon")}</p></div>
         <span class="soon-badge">${t("soon")}</span>
       </div>
-      ${!status.open ? `<p class="muted">${t("closedNoOrder")}</p>` : ""}
-      ${status.open && !plan.orders ? `<p class="muted">${t("planNoOrders")}</p>` : ""}
-      <button class="btn primary full" data-checkout="${rid}"
-        ${(!status.open || !plan.orders) ? "disabled" : ""}>${t("checkout")}</button>
+
+      <div class="cart-summary">
+        <div class="kv"><span>${t("subtotal")}</span><span>${fcfa(totals.subtotal)}</span></div>
+        <div class="kv"><span>${t("deliveryFee")}</span><span>${mode === "livraison"
+          ? (totals.deliveryFee > 0 ? fcfa(totals.deliveryFee) : t("free")) : "—"}</span></div>
+        <div class="kv total"><span>${t("total")}</span><span>${fcfa(totals.total)}</span></div>
+        <p class="cart-pay-note">🛡️ ${fr
+          ? "Tu paies directement au restaurant, en retrait ou à la livraison. Zangora ne prend pas ton argent."
+          : "You pay the restaurant directly, on pickup or delivery. Zangora does not take your money."}</p>
+      </div>
+
+      ${!status.open ? `<p class="cart-blocked-note">🔒 ${t("closedNoOrder")}
+        ${fr ? "Ton panier reste gardé ici." : "Your cart stays saved here."}</p>` : ""}
+      ${status.open && !plan.orders ? `<p class="cart-blocked-note">ℹ️ ${t("planNoOrders")}</p>
+        ${r.whatsapp ? `<div class="row-gap cart-contact-row">
+          <a class="btn" href="tel:${esc(String(r.whatsapp).replace(/[^+\d]/g, ""))}">📞 ${t("call")}</a>
+          <a class="btn green" target="_blank" rel="noopener"
+            href="https://wa.me/${esc(String(r.whatsapp).replace(/\D/g, ""))}">${t("whatsapp")}</a>
+        </div>` : ""}` : ""}
+      <button class="btn primary full cart-order-btn" data-checkout="${rid}"
+        ${canOrder ? "" : "disabled"}>
+        ${t("orderNow")} · ${fcfa(totals.total)}
+      </button>
+    </article>`).join("")}
+
+    <div class="cart-sticky-bar">
+      <div class="cart-sticky-copy">
+        <small>${groupData.length > 1
+          ? `${fr ? "D'abord chez" : "First at"} ${esc(stickyGroup.r.name)}`
+          : t("total")}</small>
+        <strong>${fcfa(stickyGroup.totals.total)}</strong>
+      </div>
+      <button class="cart-sticky-order" data-checkout="${stickyGroup.rid}"
+        ${stickyGroup.canOrder ? "" : "disabled"}>
+        ${stickyGroup.canOrder ? t("orderNow")
+          : (!stickyGroup.status.open ? t("closed") : t("orderNow"))}
+      </button>
     </div>`;
-  }).join("");
+}
+function normalizeCheckoutPhone(countryCode, rawPhone) {
+  let digits = String(rawPhone || "").replace(/\D/g, "");
+  const codeDigits = String(countryCode || "").replace(/\D/g, "");
+  // Longueurs nationales : Burkina Faso 8, Côte d'Ivoire 10 (le 0 initial
+  // fait partie du numéro), Togo 8.
+  const expected = { "+226": 8, "+225": 10, "+228": 8 }[countryCode] || 8;
+  if (codeDigits && digits.startsWith(codeDigits) &&
+      digits.length === codeDigits.length + expected)
+    digits = digits.slice(codeDigits.length);
+  if (countryCode !== "+225" && digits.length === expected + 1 && digits.startsWith("0"))
+    digits = digits.slice(1);
+  return { digits, full: countryCode + digits, valid: digits.length === expected };
 }
 function openCheckout(restaurantId) {
+  const fr = state.lang !== "en";
   const r = restaurantById(restaurantId);
   const lines = cartGroups()[restaurantId] || [];
-  const subtotal = lines.reduce((a, x) => a + x.dish.price * x.qty, 0);
-  const fee = state.mode === "livraison" && r.delivery_enabled ? (r.delivery_fee || 0) : 0;
+  if (!r || !lines.length) { renderCart(); return; }
+  const mode = cartModeFor(r);
+  const totals = cartGroupTotals(lines, r, mode);
+  const status = openStatus(r);
+  const plan = PLANS[r.plan] || PLANS.essentiel;
+  if (!status.open) { toast(t("closedNoOrder")); renderCart(); return; }
+  if (!plan.orders) { toast(t("planNoOrders")); renderCart(); return; }
+  const defaultCountry = COUNTRIES.find((c) => c.name === r.country) || COUNTRIES[0];
+
   $("#formSheet").innerHTML = `
     <button class="sheet-close" data-close aria-label="×">×</button>
     <h2>${t("checkout")} — ${esc(r.name)}</h2>
-    <p class="muted">${state.mode === "livraison" ? t("delivery") : t("pickup")} · ${fcfa(subtotal + fee)} · ${t("payAtRestaurant")}</p>
-    <form id="checkoutForm">
-      <label>${t("yourName")} *<input name="name" required autocomplete="name"></label>
-      <label>${t("yourPhone")} *<input name="phone" required inputmode="tel" placeholder="+226 70 00 00 00"></label>
-      ${state.mode === "livraison" ? `<label>${t("address")} *<input name="address" required></label>` : ""}
-      <label>${t("note")}<textarea name="note" rows="2"></textarea></label>
-      <button class="btn primary full" type="submit">${t("orderNow")} · ${fcfa(subtotal + fee)}</button>
+    <p class="muted">${mode === "livraison" ? "🛵 " + t("delivery") : "🏃 " + t("pickup")}
+      · ${fcfa(totals.total)} · ${t("payAtRestaurant")}</p>
+    <div class="cart-checkout-lines">
+      ${lines.map(({ dish, qty, note }) => `<div class="kv">
+        <span>${qty} × ${esc(dish.name)}${note ? `<br><small class="muted">📝 ${esc(note)}</small>` : ""}</span>
+        <span>${fcfa(dish.price * qty)}</span></div>`).join("")}
+      <div class="kv"><span>${t("deliveryFee")}</span><span>${mode === "livraison"
+        ? (totals.deliveryFee > 0 ? fcfa(totals.deliveryFee) : t("free")) : "—"}</span></div>
+      <div class="kv total"><span>${t("total")}</span><span>${fcfa(totals.total)}</span></div>
+    </div>
+    <form id="checkoutForm" novalidate>
+      <label>${t("yourName")} *
+        <input name="name" required autocomplete="name"
+          placeholder="${fr ? "Ex. Aziz" : "E.g. Aziz"}">
+      </label>
+      <label>${t("yourPhone")} *
+        <span class="phone-row">
+          <select name="countryCode" class="phone-code" aria-label="${fr ? "Indicatif" : "Country code"}">
+            ${COUNTRIES.map((c) => `<option value="${c.code}"
+              ${c.code === defaultCountry.code ? "selected" : ""}>${c.code} · ${esc(c.name)}</option>`).join("")}
+          </select>
+          <input name="phone" required inputmode="tel" autocomplete="tel-national"
+            placeholder="70 00 00 00">
+        </span>
+      </label>
+      ${mode === "livraison" ? `<label>${t("address")} *
+        <input name="address" required autocomplete="street-address"
+          placeholder="${fr ? "Quartier, rue, repère…" : "Neighbourhood, street, landmark…"}">
+      </label>` : ""}
+      <label>${t("note")}
+        <textarea name="note" rows="2" maxlength="300"
+          placeholder="${fr ? "Ex. appelle-moi quand c'est prêt" : "E.g. call me when it is ready"}"></textarea>
+      </label>
+      <p class="form-error" id="checkoutError" role="alert" aria-live="polite" hidden></p>
+      <button class="btn primary full cart-order-btn" type="submit">
+        ${t("orderNow")} · ${fcfa(totals.total)}
+      </button>
+      <p class="muted small cart-no-account">${fr
+        ? "Sans compte. Garde le code ZG-XXXX après la commande pour suivre ton plat."
+        : "No account needed. Keep the ZG-XXXX code after ordering to track your food."}</p>
     </form>`;
   $("#formModal").hidden = false;
+
   $("#checkoutForm").onsubmit = async (e) => {
     e.preventDefault();
+    const form = e.target;
+    const f = new FormData(form);
+    const name = String(f.get("name") || "").trim();
+    const phone = normalizeCheckoutPhone(f.get("countryCode"), f.get("phone"));
+    const address = String(f.get("address") || "").trim();
+    const errorBox = $("#checkoutError");
+    const showError = (message, selector) => {
+      errorBox.textContent = message;
+      errorBox.hidden = false;
+      const field = selector && form.querySelector(selector);
+      if (field) { field.focus(); field.setAttribute("aria-invalid", "true"); }
+    };
+    $$("input,textarea,select", form).forEach((field) => field.removeAttribute("aria-invalid"));
+    errorBox.hidden = true;
+    if (name.length < 2)
+      return showError(fr ? "Écris ton nom pour que le restaurant te reconnaisse."
+        : "Write your name so the restaurant knows you.", "[name=name]");
+    if (!phone.valid)
+      return showError(fr ? "Vérifie ton numéro WhatsApp : il semble incomplet."
+        : "Check your WhatsApp number: it looks incomplete.", "[name=phone]");
+    if (mode === "livraison" && address.length < 5)
+      return showError(fr ? "Écris ton adresse de livraison avec un repère simple."
+        : "Write your delivery address with a simple landmark.", "[name=address]");
     if (!sb) { toast(t("configSoon")); return; }
-    const f = new FormData(e.target);
-    const btn = e.target.querySelector("button[type=submit]");
+    if (!openStatus(r).open) {
+      showError(t("closedNoOrder"));
+      renderCart();
+      return;
+    }
+
+    const btn = form.querySelector("button[type=submit]");
     btn.disabled = true;
+    btn.textContent = fr ? "Envoi de la commande…" : "Sending your order…";
     const code = "ZG-" + Math.random().toString(36).slice(2, 6).toUpperCase();
     const { data: order, error } = await sb.from("orders").insert({
       restaurant_id: restaurantId, order_code: code,
-      customer_name: f.get("name"), customer_phone: f.get("phone"),
-      mode: state.mode, address: f.get("address") || null,
-      note: [f.get("note"), ...lines.filter((l) => l.note).map((l) => l.dish.name + " : " + l.note)]
+      customer_name: name, customer_phone: phone.full,
+      mode, address: mode === "livraison" ? address : null,
+      note: [String(f.get("note") || "").trim(),
+        ...lines.filter((l) => l.note).map((l) => l.dish.name + " : " + l.note)]
         .filter(Boolean).join(" | ") || null,
-      subtotal, delivery_fee: fee, total: subtotal + fee
+      subtotal: totals.subtotal, delivery_fee: totals.deliveryFee, total: totals.total
     }).select().single();
-    if (error) { btn.disabled = false; toast(t("error")); return; }
+    if (error || !order) {
+      btn.disabled = false;
+      btn.textContent = `${t("orderNow")} · ${fcfa(totals.total)}`;
+      showError(t("error"));
+      return;
+    }
     const items = lines.map(({ dish, qty }) => ({
       order_id: order.id, dish_id: dish.id, dish_name: dish.name,
       unit_price: dish.price, quantity: qty
     }));
-    await sb.from("order_items").insert(items);
-    state.cart = state.cart.filter((x) => !lines.some((l) => l.dish.id === x.dishId));
-    saveCart(); updateCartBadge();
-    state.myOrders.unshift({ code, phone: f.get("phone"), restaurant: r.name, total: subtotal + fee });
+    const { error: itemsError } = await sb.from("order_items").insert(items);
+    if (itemsError) {
+      btn.disabled = false;
+      btn.textContent = `${t("orderNow")} · ${fcfa(totals.total)}`;
+      showError(fr
+        ? "La commande n'a pas pu être terminée. Ton panier est toujours là, réessaie."
+        : "The order could not be completed. Your cart is still here, please try again.");
+      return;
+    }
+
+    const orderedLineIds = new Set(lines.map((l) => l.id));
+    state.cart = state.cart.filter((x) => !orderedLineIds.has(x.id));
+    if (state.cartModes) delete state.cartModes[restaurantId];
+    state.lastRemovedCart = null;
+    saveCart(); saveCartModes(); updateCartBadge();
+    state.myOrders.unshift({ code, phone: phone.full, restaurant: r.name, total: totals.total });
     localStorage.setItem("zangora_my_orders", JSON.stringify(state.myOrders.slice(0, 30)));
+    toast(fr ? "Commande envoyée au restaurant" : "Order sent to the restaurant");
     $("#formSheet").innerHTML = `
-      <div style="text-align:center;padding:16px 0">
-        <div style="font-size:52px">✅</div>
+      <div class="cart-success">
+        <div class="cart-success-icon">✅</div>
         <h2>${t("orderPlaced")}</h2>
-        <p style="font-size:26px;font-weight:700;letter-spacing:1px">${code}</p>
+        <p class="cart-success-code">${code}</p>
         <p class="muted">${t("trackHint")}</p>
+        <p class="muted small">${fr
+          ? "Paie directement au restaurant. Le suivi commence dès qu'il accepte."
+          : "Pay the restaurant directly. Tracking starts as soon as it accepts."}</p>
         <button class="btn primary full" id="goTrack">${t("myOrders")}</button>
+        <button class="btn full" id="stayCart">${fr ? "Retour au panier" : "Back to cart"}</button>
       </div>`;
     $("#goTrack").onclick = () => { $("#formModal").hidden = true; showView("orders"); };
+    $("#stayCart").onclick = () => { $("#formModal").hidden = true; renderCart(); };
     renderCart();
   };
 }
+
 
 /* ---------- Suivi des commandes ---------- */
 const STATUS_STEPS = ["nouvelle", "acceptee", "en_preparation", "prete", "terminee"];
@@ -2667,7 +2987,15 @@ function init() {
     $("#modeDelivery").classList.toggle("active", mode === "livraison");
     renderHome();
     if (!$("#view-boutique").hidden) renderBoutique();
-    if (!$("#view-cart").hidden) renderCart();
+    if (!$("#view-cart").hidden) {
+      state.cartModes = state.cartModes || {};
+      Object.keys(cartGroups()).forEach((rid) => {
+        const r = restaurantById(rid);
+        state.cartModes[rid] = mode === "livraison" && r && r.delivery_enabled
+          ? "livraison" : "retrait";
+      });
+      saveCartModes(); renderCart();
+    }
   };
   $("#modePickup").onclick = () => setMode("retrait");
   $("#modeDelivery").onclick = () => setMode("livraison");
@@ -2753,6 +3081,7 @@ function init() {
       e.stopPropagation();
       add.classList.remove("plus-pop"); void add.offsetWidth; add.classList.add("plus-pop");
       addToCart(add.dataset.add, 1);
+      if (!$("#view-cart").hidden) renderCart();
       return;
     }
     const shop = e.target.closest("[data-shop]");
@@ -2766,15 +3095,64 @@ function init() {
     const review = e.target.closest("[data-review]");
     if (review) openReview(review.dataset.review);
     const checkout = e.target.closest("[data-checkout]");
-    if (checkout) openCheckout(checkout.dataset.checkout);
+    if (checkout && !checkout.disabled) { openCheckout(checkout.dataset.checkout); return; }
+    const cartMode = e.target.closest("[data-cart-mode]");
+    if (cartMode && !cartMode.disabled) {
+      const splitAt = cartMode.dataset.cartMode.lastIndexOf(":");
+      const rid = cartMode.dataset.cartMode.slice(0, splitAt);
+      const mode = cartMode.dataset.cartMode.slice(splitAt + 1);
+      state.cartModes = state.cartModes || {};
+      state.cartModes[rid] = mode;
+      saveCartModes(); renderCart(); return;
+    }
+    const cartClear = e.target.closest("[data-cart-clear]");
+    if (cartClear) {
+      const rid = cartClear.dataset.cartClear;
+      const r = restaurantById(rid);
+      const fr = state.lang !== "en";
+      if (confirm(fr ? `Vider les plats de ${r ? r.name : "ce restaurant"} ?`
+                     : `Clear the dishes from ${r ? r.name : "this restaurant"}?`)) {
+        const ids = new Set((cartGroups()[rid] || []).map((x) => x.id));
+        state.cart = state.cart.filter((x) => !ids.has(x.id));
+        if (state.cartModes) delete state.cartModes[rid];
+        state.lastRemovedCart = null;
+        saveCart(); saveCartModes(); updateCartBadge(); renderCart();
+      }
+      return;
+    }
+    const cartRemove = e.target.closest("[data-cart-remove]");
+    if (cartRemove) { removeCartLine(cartRemove.dataset.cartRemove); return; }
+    const cartUndo = e.target.closest("[data-cart-undo]");
+    if (cartUndo && state.lastRemovedCart) {
+      const { line, index } = state.lastRemovedCart;
+      state.cart.splice(Math.min(index, state.cart.length), 0, line);
+      state.lastRemovedCart = null;
+      saveCart(); updateCartBadge(); renderCart(); return;
+    }
+    const cartUndoClose = e.target.closest("[data-cart-undo-close]");
+    if (cartUndoClose) { state.lastRemovedCart = null; renderCart(); return; }
     const minus = e.target.closest("[data-cart-minus]");
     if (minus) {
-      const line = state.cart.find((x) => x.dishId === minus.dataset.cartMinus);
-      if (line) { line.qty -= 1; if (line.qty <= 0) state.cart = state.cart.filter((x) => x !== line); }
-      saveCart(); updateCartBadge(); renderCart();
+      ensureCartLineIds();
+      const line = state.cart.find((x) => x.id === minus.dataset.cartMinus);
+      if (line && line.qty <= 1) removeCartLine(line.id);
+      else if (line) {
+        line.qty -= 1;
+        saveCart(); updateCartBadge(); renderCart();
+      }
+      return;
     }
     const plus = e.target.closest("[data-cart-plus]");
-    if (plus) { addToCart(plus.dataset.cartPlus, 1); renderCart(); }
+    if (plus && !plus.disabled) {
+      ensureCartLineIds();
+      const line = state.cart.find((x) => x.id === plus.dataset.cartPlus);
+      if (line) {
+        line.qty = Math.min(50, line.qty + 1);
+        plus.classList.remove("plus-pop"); void plus.offsetWidth; plus.classList.add("plus-pop");
+        saveCart(); updateCartBadge(); renderCart();
+      }
+      return;
+    }
     const photoPlus = e.target.closest('[data-action="profile-photo"]');
     if (photoPlus && $("#view-account").hidden === false && state.myRestaurant) {
       showView("restaurant");
@@ -2783,6 +3161,26 @@ function init() {
   $$(".modal").forEach((m) => m.addEventListener("click", (e) => {
     if (e.target === m) m.hidden = true;
   })); // le scanner a son propre fond : il arrête aussi la caméra
+  document.addEventListener("change", (e) => {
+    const noteInput = e.target.closest("[data-cart-note]");
+    if (!noteInput) return;
+    ensureCartLineIds();
+    const line = state.cart.find((x) => x.id === noteInput.dataset.cartNote);
+    if (!line) return;
+    line.note = noteInput.value.trim().slice(0, 240);
+    const duplicate = state.cart.find((x) =>
+      x !== line && x.dishId === line.dishId && (x.note || "") === line.note);
+    if (duplicate) {
+      duplicate.qty = Math.min(50, duplicate.qty + line.qty);
+      state.cart = state.cart.filter((x) => x !== line);
+    }
+    saveCart(); updateCartBadge(); renderCart();
+    toast(state.lang === "en" ? "Note saved" : "Note enregistrée");
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target.closest && e.target.closest("[data-cart-note]"))
+      e.target.blur();
+  });
 
   applyLang();
   loadData().then(async () => {
