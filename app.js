@@ -43,6 +43,13 @@ const HOME_CATEGORY_WORDS = {
   "Salades": ["salade", "salades"],
   "Viandes": ["viande", "boeuf", "mouton", "agneau", "porc", "grillade"]
 };
+/* Quartiers fréquentés de Ouagadougou, dans l'ordre utile pour Zangora :
+   Benogo d'abord (lancement d'Aziz), puis les quartiers les plus fréquentés.
+   Liste nettoyée sans doublons ; Saaba, périphérie très fréquentée, est gardée. */
+const OUAGA_QUARTIERS = [
+  "Benogo", "Ouaga 2000", "Patte d'Oie", "Koulouba", "Zone du Bois", "Zogona", "Wemtenga", "Dagnoën", "Kalgondin", "1200 Logements", "Gounghin", "Hamdalaye", "Larlé", "Paspanga", "Dapoya", "Ouidi", "Kologh-Naba", "Sankariaré", "Samandin", "Kamsonghin", "Zangouettin", "Bilbalogo", "Saint-Léon", "Cissin", "Pissy", "Paglayiri", "Kouritenga", "Song-Naaba", "Nagrin", "Bonheur-Ville", "Belle-Ville", "Sandogo", "Zagtouli", "Tampouy", "Kilwin", "Rimkièta", "Nonsin", "Zongo", "Tanghin", "Somgandé", "Kossodo", "Bendogo", "Nioko 1", "Nioko 2", "Wayalghin", "Dassasgo", "Katr-Yaar", "Rayongo", "Yamtenga", "Karpala", "Sanyiri", "Balkuy", "Zone 1", "Taabtenga", "Djikof", "Quatorze-Yaar", "Goundrin", "Toudweogo", "Yagma", "Kamboincé", "Bissighin", "Bassinko", "Marcoussis", "Darsalam", "Boassa", "Saaba", "Zone industrielle Kossodo", "SIAO", "Silmissin", "Toeyibin", "Azimo", "Socogib"
+];
+const OUAGA_FREQUENT_COUNT = 40;
 const COUNTRIES = [
   { name: "Burkina Faso", code: "+226", tz: "Africa/Ouagadougou" },
   { name: "Côte d'Ivoire", code: "+225", tz: "Africa/Abidjan" },
@@ -230,6 +237,178 @@ const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g,
   (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fcfa = (n) => Number(n || 0).toLocaleString("fr-FR").replace(/ /g, " ") + " FCFA";
 const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+
+
+/* ---------- Quartiers : liste Ouagadougou + quartiers réels ---------- */
+function isOuagaCity(city) { return norm(city) === "ouagadougou"; }
+function realQuartiers(city) {
+  const seen = new Map();
+  (state.restaurants || []).forEach((r) => {
+    const q = String(r.quartier || "").trim();
+    if (!q) return;
+    if (city && norm(r.city) !== norm(city)) return;
+    if (!seen.has(norm(q))) seen.set(norm(q), q);
+  });
+  return [...seen.values()];
+}
+/* Options dans le bon ordre : fréquentés de Ouaga d'abord, puis le reste
+   de la liste, puis les anciens quartiers déjà en base hors liste. */
+function quartierOptions(city) {
+  const real = realQuartiers(city);
+  if (city && !isOuagaCity(city)) {
+    return real.sort((a, b) => a.localeCompare(b, "fr"));
+  }
+  const known = new Set(OUAGA_QUARTIERS.map(norm));
+  const extra = real.filter((q) => !known.has(norm(q)))
+    .sort((a, b) => a.localeCompare(b, "fr"));
+  return [...OUAGA_QUARTIERS, ...extra];
+}
+function quartierCount(q) {
+  return (state.restaurants || []).filter((r) =>
+    norm(r.quartier) === norm(q) && (!state.city || norm(r.city) === norm(state.city))).length;
+}
+function sameQuartier(a, b) { return norm(a) === norm(b); }
+
+/* Feuille blanche défilante de choix de quartier, avec recherche
+   insensible aux accents. Réutilisée par le filtre, l'inscription
+   restaurant, le profil restaurant et les adresses client. */
+let quartierPickerState = null;
+function openQuartierPicker(opts) {
+  const fr = state.lang !== "en";
+  const L = (a, b) => fr ? a : b;
+  quartierPickerState = opts;
+  const modal = $("#quartierModal");
+  if (!modal) return;
+  $("#quartierTitle").textContent = opts.title ||
+    L("Choisir un quartier", "Choose a neighbourhood");
+  const search = $("#quartierSearch");
+  search.value = "";
+  search.placeholder = L("Chercher un quartier…", "Search a neighbourhood…");
+  const otherBox = $("#quartierOtherBox");
+  otherBox.hidden = true;
+  $("#quartierOtherInput").value = "";
+  modal.hidden = false;
+  document.body.classList.add("quartier-locked");
+  renderQuartierList("");
+  setTimeout(() => search.focus(), 200);
+}
+function closeQuartierPicker() {
+  const modal = $("#quartierModal");
+  if (modal) modal.hidden = true;
+  document.body.classList.remove("quartier-locked");
+  quartierPickerState = null;
+}
+function renderQuartierList(query) {
+  const opts = quartierPickerState;
+  if (!opts) return;
+  const fr = state.lang !== "en";
+  const L = (a, b) => fr ? a : b;
+  const q = norm(query).trim();
+  const all = quartierOptions(opts.city || "");
+  const matches = all.filter((name) => !q || norm(name).includes(q));
+  const row = (value, label, sub) => {
+    const selected = sameQuartier(opts.current || "", value) ||
+      (!value && !opts.current);
+    const count = value ? quartierCount(value) : 0;
+    return `<button type="button" class="quartier-row ${selected ? "selected" : ""}"
+      data-quartier-pick="${esc(value)}">
+      <span class="quartier-row-main"><strong>${esc(label)}</strong>${sub ? `<small>${esc(sub)}</small>` : ""}</span>
+      ${count ? `<span class="quartier-count">${count} ${count > 1 ? L("restaurants", "restaurants") : "restaurant"}</span>` : ""}
+      <span class="quartier-check" aria-hidden="true">${selected ? "✓" : ""}</span>
+    </button>`;
+  };
+  let html = "";
+  if (opts.allowAll && !q) {
+    html += row("", L("Tous les quartiers", "All neighbourhoods"),
+      opts.city ? opts.city : L("Toutes les villes", "All cities"));
+  }
+  if (!opts.city || isOuagaCity(opts.city)) {
+    const frequent = matches.filter((name) =>
+      OUAGA_QUARTIERS.slice(0, OUAGA_FREQUENT_COUNT).some((x) => sameQuartier(x, name)));
+    const rest = matches.filter((name) => !frequent.some((x) => sameQuartier(x, name)));
+    if (frequent.length) {
+      html += `<div class="quartier-section">${L("Quartiers les plus fréquentés à Ouagadougou", "Busiest neighbourhoods in Ouagadougou")}</div>`;
+      html += frequent.map((name) => row(name, name)).join("");
+    }
+    if (rest.length) {
+      html += `<div class="quartier-section">${L("Autres quartiers de Ouagadougou", "More Ouagadougou neighbourhoods")}</div>`;
+      html += rest.map((name) => row(name, name)).join("");
+    }
+  } else {
+    html += matches.map((name) => row(name, name)).join("");
+  }
+  if (!matches.length) {
+    html += `<p class="quartier-empty">${L("Aucun quartier trouvé avec cette recherche.", "No neighbourhood found for this search.")}</p>`;
+  }
+  if (opts.allowOther) {
+    const typed = String(query || "").trim();
+    if (typed && !all.some((name) => sameQuartier(name, typed))) {
+      html += row(typed, L("Autre quartier : ", "Other neighbourhood: ") + typed,
+        L("Utiliser ce nom", "Use this name"));
+    }
+    html += `<button type="button" class="quartier-row quartier-other-row" id="quartierOtherBtn">
+      <span class="quartier-row-main"><strong>${L("Autre quartier", "Other neighbourhood")}</strong>
+      <small>${L("Écrire le nom à la main", "Type the name yourself")}</small></span>
+      <span class="quartier-check" aria-hidden="true">›</span></button>`;
+  }
+  $("#quartierList").innerHTML = html;
+  $$("#quartierList [data-quartier-pick]").forEach((b) => {
+    b.onclick = () => {
+      const value = b.dataset.quartierPick;
+      const done = opts.onPick;
+      closeQuartierPicker();
+      if (done) done(value);
+    };
+  });
+  const otherBtn = $("#quartierOtherBtn");
+  if (otherBtn) otherBtn.onclick = () => {
+    $("#quartierOtherBox").hidden = false;
+    $("#quartierOtherInput").focus();
+  };
+}
+function initQuartierPicker() {
+  const modal = $("#quartierModal");
+  if (!modal) return;
+  $("#quartierClose").onclick = closeQuartierPicker;
+  modal.addEventListener("click", (e) => { if (e.target === modal) closeQuartierPicker(); });
+  $("#quartierSearch").addEventListener("input", (e) => renderQuartierList(e.target.value));
+  $("#quartierOtherOk").onclick = () => {
+    const value = $("#quartierOtherInput").value.trim();
+    if (!value || !quartierPickerState) return;
+    const done = quartierPickerState.onPick;
+    closeQuartierPicker();
+    if (done) done(value);
+  };
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !modal.hidden) closeQuartierPicker();
+  });
+}
+/* Champ quartier de formulaire : bouton qui ouvre la liste + valeur cachée. */
+function quartierFieldHTML(current, fr) {
+  return `<label>${fr ? "Quartier" : "Neighbourhood"}
+    <button type="button" class="quartier-field-btn" data-quartier-field>
+      <span data-quartier-field-label>${esc(current || (fr ? "Choisir un quartier" : "Choose a neighbourhood"))}</span>
+      <span aria-hidden="true">⌄</span></button>
+    <input type="hidden" name="quartier" value="${esc(current || "")}"></label>`;
+}
+function bindQuartierField(root, getCity) {
+  const btn = root && root.querySelector("[data-quartier-field]");
+  if (!btn) return;
+  btn.onclick = () => {
+    const hidden = root.querySelector('input[name="quartier"]');
+    const label = root.querySelector("[data-quartier-field-label]");
+    openQuartierPicker({
+      city: getCity ? getCity() : "",
+      current: hidden ? hidden.value : "",
+      allowOther: true,
+      onPick: (value) => {
+        if (hidden) hidden.value = value;
+        if (label) label.textContent = value ||
+          (state.lang === "en" ? "Choose a neighbourhood" : "Choisir un quartier");
+      }
+    });
+  };
+}
 
 function logoSVG(size) {
   return `<svg width="${size || 40}" height="${size || 40}" viewBox="0 0 100 100" aria-label="Zangora">
@@ -613,14 +792,11 @@ function renderHome() {
       <button class="${state.homeTab === "restaurants" ? "active" : ""}" data-home-tab="restaurants">${t("restaurants")}</button>`;
   }
 
-  const quartierSelect = $("#quartierSelect");
-  if (quartierSelect) {
-    const quartiers = [...new Set(state.restaurants
-      .filter((r) => !state.city || r.city === state.city)
-      .map((r) => (r.quartier || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
-    if (state.quartier && !quartiers.includes(state.quartier)) state.quartier = "";
-    quartierSelect.innerHTML = `<option value="">${homeText("Tous les quartiers", "All neighbourhoods")}</option>` +
-      quartiers.map((q) => `<option ${q === state.quartier ? "selected" : ""}>${esc(q)}</option>`).join("");
+  const quartierLabel = $("#quartierBtnLabel");
+  if (quartierLabel) {
+    quartierLabel.textContent = state.quartier ||
+      homeText("Tous les quartiers", "All neighbourhoods");
+    $("#quartierBtn").classList.toggle("active", Boolean(state.quartier));
   }
 
   const grouped = $("#groupedContent");
@@ -645,8 +821,8 @@ function renderHome() {
      </button>`).join("");
 
   const locationMatches = (r) =>
-    (!state.city || r.city === state.city) &&
-    (!state.quartier || (r.quartier || "").trim() === state.quartier);
+    (!state.city || norm(r.city) === norm(state.city)) &&
+    (!state.quartier || sameQuartier(r.quartier, state.quartier));
   const rests = state.restaurants.filter((r) =>
     locationMatches(r) &&
     (!state.onlyOpen || openStatus(r).open) &&
@@ -834,8 +1010,8 @@ function renderBoutique() {
       <small>${n} ${fr ? (n > 1 ? "plats" : "plat") : (n === 1 ? "dish" : "dishes")}</small></button>`;
   }).join("");
   const locationMatches = (r) =>
-    (!state.city || r.city === state.city) &&
-    (!state.quartier || (r.quartier || "").trim() === state.quartier);
+    (!state.city || norm(r.city) === norm(state.city)) &&
+    (!state.quartier || sameQuartier(r.quartier, state.quartier));
   const categoryDishIds = new Set(state.dishes
     .filter((d) => dishMatchesHomeCategory(d, state.boutiqueCategory))
     .map((d) => d.restaurant_id));
@@ -1960,7 +2136,7 @@ function renderRestaurantForm(head, fr) {
       <label>${fr ? "Pays" : "Country"}
         <select name="country">${COUNTRIES.map((c) => `<option>${c.name}</option>`).join("")}</select></label>
       <label>${t("city")} *<input name="city" required value="Ouagadougou"></label>
-      <label>${fr ? "Quartier" : "Neighbourhood"}<input name="quartier" placeholder="Benogo"></label>
+      ${quartierFieldHTML("Benogo", fr)}
       <label>${fr ? "Offre" : "Plan"}
         <select name="plan">
           <option value="essentiel">Essentiel — ${t("free")} ${fr ? "jusqu'au" : "until"} ${FREE_UNTIL}</option>
@@ -1976,6 +2152,10 @@ function renderRestaurantForm(head, fr) {
                     : "I accept the Zangora terms of use."}</span></label>
       <button class="btn primary full" type="submit">${fr ? "Créer mon restaurant" : "Create my restaurant"}</button>
     </form>`;
+  bindQuartierField($("#restForm"), () => {
+    const cityInput = $('#restForm input[name="city"]');
+    return cityInput ? cityInput.value.trim() : "";
+  });
   $("#restForm").onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -2322,14 +2502,15 @@ function openInfoSheet(kind) {
       <p class="muted">${L("Gardées sur ce téléphone, pour aller plus vite à la commande.",
                            "Kept on this phone, to order faster.")}</p>
       ${addresses.length ? addresses.map((a, i) => `<div class="acc-address-row">
-          <span><strong>${esc(a.label || L("Adresse", "Address"))}</strong><small>${esc(a.text)}</small></span>
+          <span><strong>${esc(a.label || L("Adresse", "Address"))}</strong><small>${esc([a.quartier, a.text].filter(Boolean).join(" · "))}</small></span>
           <button class="btn small-btn danger" data-address-delete="${i}">${L("Supprimer", "Delete")}</button>
         </div>`).join("")
         : `<p class="muted">${L("Aucune adresse enregistrée.", "No saved address.")}</p>`}
       <form id="addressForm">
         <label>${L("Nom (ex. Maison, Bureau)", "Name (e.g. Home, Office)")}<input name="label" maxlength="40"></label>
+        ${quartierFieldHTML("", fr)}
         <label>${L("Adresse complète", "Full address")} *<input name="text" required maxlength="200"
-          placeholder="${L("Quartier, rue, repère…", "Neighbourhood, street, landmark…")}"></label>
+          placeholder="${L("Rue, repère…", "Street, landmark…")}"></label>
         <button class="btn primary full" type="submit">${L("Enregistrer l'adresse", "Save address")}</button>
       </form>`;
   } else if (kind === "suggestion") {
@@ -2412,11 +2593,13 @@ function openInfoSheet(kind) {
   $("#legalSheet").innerHTML = `<button class="sheet-close" data-close aria-label="×">×</button>` + body;
   $("#legalModal").hidden = false;
   const addressForm = $("#addressForm");
+  if (addressForm) bindQuartierField(addressForm, () => state.city || "Ouagadougou");
   if (addressForm) addressForm.onsubmit = (e) => {
     e.preventDefault();
     const f = new FormData(addressForm);
     state.addresses = state.addresses || [];
     state.addresses.unshift({ label: String(f.get("label") || "").trim(),
+      quartier: String(f.get("quartier") || "").trim(),
       text: String(f.get("text") || "").trim() });
     saveJSON("zangora_addresses", state.addresses.slice(0, 10));
     toast(L("Adresse enregistrée", "Address saved"));
@@ -2459,11 +2642,13 @@ const ASSISTANT_QUESTIONS = {
   fr: ["Quels plats sont en promo ?", "Quels restaurants sont ouverts ?",
        "Comment commander ?", "Comment créer mon restaurant ?",
        "C'est gratuit jusqu'à quand ?", "Comment scanner le QR code ?",
-       "Livraison ou retrait ?", "Les coupons, ça marche ?"],
+       "Livraison ou retrait ?", "Les coupons, ça marche ?",
+       "Quels quartiers à Ouagadougou ?"],
   en: ["Which dishes are on offer?", "Which restaurants are open?",
        "How do I order?", "How do I create my restaurant?",
        "Free until when?", "How do I scan the QR code?",
-       "Delivery or pickup?", "Do coupons work?"]
+       "Delivery or pickup?", "Do coupons work?",
+       "Which neighbourhoods in Ouagadougou?"]
 };
 function assistantDishLine(d) {
   const r = restaurantById(d.restaurant_id);
@@ -2572,6 +2757,16 @@ async function askAssistant(question) {
              buttons: [btn(t("account"), "account"), createBtn] };
   }
 
+  if (has("quartier", "neighbourhood", "neighborhood") &&
+      has("ouagadougou", "ouaga", "quels", "quelles", "liste", "which", "list", "frequente", "busy")) {
+    const frequent = OUAGA_QUARTIERS.slice(0, 20);
+    return { text: L("À Ouagadougou, les quartiers les plus fréquentés sur Zangora :\n",
+                     "In Ouagadougou, the busiest neighbourhoods on Zangora:\n") +
+              frequent.map((name) => "• " + name).join("\n") +
+              L(`\nEt ${OUAGA_QUARTIERS.length - frequent.length} autres quartiers dans le sélecteur « Tous les quartiers » en haut de l'accueil. Choisis-en un pour voir ses restaurants.`,
+                `\nAnd ${OUAGA_QUARTIERS.length - frequent.length} more in the “All neighbourhoods” selector at the top of the home page. Pick one to see its restaurants.`),
+             buttons: frequent.slice(0, 3).map((name) => btn(name, "quartier", name)) };
+  }
   const mentioned = mentionedRestaurant(q);
   if (mentioned && has("horaire", "ouvert", "ferme", "hours", "open", "close", "quand")) {
     const status = openStatus(mentioned);
@@ -2653,7 +2848,10 @@ async function askAssistant(question) {
   const maxPrice = priceMatch ? Number(priceMatch[1].replace(/[^\d]/g, "")) : null;
   const categoryHit = Object.keys(HOME_CATEGORY_WORDS).find((cat) =>
     q.includes(norm(cat)) || HOME_CATEGORY_WORDS[cat].some((w) => q.includes(norm(w))));
-  const placeHit = [...new Set(state.restaurants.flatMap((r) => [r.city, r.quartier]).filter(Boolean))]
+  const placeHit = [...new Set([
+      ...state.restaurants.flatMap((r) => [r.city, r.quartier]).filter(Boolean),
+      ...OUAGA_QUARTIERS, "Ouagadougou"
+    ])].sort((a, b) => norm(b).length - norm(a).length)
     .find((place) => q.includes(norm(place)));
   const priceWords = new Set(["moins", "under", "max", "maximum", "fcfa", "francs"]);
   const foodWords = words.filter((w) => !priceWords.has(w) && !/^\d+$/.test(w) &&
@@ -2686,6 +2884,12 @@ async function askAssistant(question) {
     return { text: L("Voici les restaurants trouvés :\n", "Here are the restaurants found:\n") +
               restHits.slice(0, 6).map(assistantRestLine).join("\n"),
              buttons: restHits.slice(0, 3).map((r) => btn(r.name, "shop", r.id)) };
+  }
+  if (placeHit && OUAGA_QUARTIERS.some((name) => sameQuartier(name, placeHit)) &&
+      !restHits.length && !dishHits.length) {
+    return { text: L(`Il n'y a pas encore de restaurant publié à ${placeHit} sur Zangora. Les premiers restaurants arrivent bientôt. Tu as un restaurant à ${placeHit} ? Crée ton compte, c'est gratuit jusqu'au ${FREE_UNTIL}.`,
+                     `There is no published restaurant in ${placeHit} on Zangora yet. The first restaurants are coming soon. Do you run a restaurant in ${placeHit}? Create your account, it is free until March 31, 2027.`),
+             buttons: [btn(L("Voir " + placeHit, "See " + placeHit), "quartier", placeHit), createBtn] };
   }
   if (has("restaurant", "maquis", "boutique")) {
     if (!state.restaurants.length) return noData(L("de restaurant", "restaurants"));
@@ -2840,7 +3044,7 @@ async function renderRestaurant() {
         <label>${fr ? "Nom du restaurant" : "Restaurant name"}<input name="name" value="${esc(r.name)}" required></label>
         <label>WhatsApp<input name="whatsapp" value="${esc(r.whatsapp || "")}" inputmode="tel"></label>
         <label>${t("city")}<input name="city" value="${esc(r.city)}" required></label>
-        <label>${fr ? "Quartier" : "Neighbourhood"}<input name="quartier" value="${esc(r.quartier || "")}"></label>
+        ${quartierFieldHTML(r.quartier || "", fr)}
         <label>Description<textarea name="description" rows="2">${esc(r.description || "")}</textarea></label>
         <label>${fr ? "Frais de livraison (FCFA)" : "Delivery fee (FCFA)"}
           <input name="delivery_fee" type="number" min="0" step="50" value="${r.delivery_fee || 0}"></label>
@@ -3005,6 +3209,10 @@ function bindRestaurant(r, fr) {
     toast(fr ? "Photo enregistrée" : "Photo saved");
     await loadData(); await refreshSession(); renderRestaurant();
   };
+  bindQuartierField($("#profileForm"), () => {
+    const cityInput = $('#profileForm input[name="city"]');
+    return cityInput ? cityInput.value.trim() : (r.city || "");
+  });
   $("#profileForm").onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -4076,7 +4284,16 @@ function init() {
     if (!$("#view-boutique").hidden) renderBoutique();
   };
   $("#citySelect").onchange = (e) => { state.city = e.target.value; state.quartier = ""; renderHome(); if (!$("#view-boutique").hidden) renderBoutique(); };
-  $("#quartierSelect").onchange = (e) => { state.quartier = e.target.value; renderHome(); if (!$("#view-boutique").hidden) renderBoutique(); };
+  initQuartierPicker();
+  $("#quartierBtn").onclick = () => openQuartierPicker({
+    city: state.city, current: state.quartier, allowAll: true,
+    title: homeText("Quartier", "Neighbourhood"),
+    onPick: (value) => {
+      state.quartier = value;
+      renderHome();
+      if (!$("#view-boutique").hidden) renderBoutique();
+    }
+  });
   const setMode = (mode) => {
     state.mode = mode;
     $("#modePickup").classList.toggle("active", mode === "retrait");
@@ -4278,6 +4495,11 @@ function init() {
       if (action === "dish") openDish(value);
       else if (action === "shop") openShop(value);
       else if (action === "scan") openScanner();
+      else if (action === "quartier") {
+        state.city = "Ouagadougou"; state.quartier = value;
+        const citySelect = $("#citySelect"); if (citySelect) citySelect.value = "Ouagadougou";
+        showView("boutique"); renderHome(); renderBoutique();
+      }
       else if (action === "signup") {
         if (state.myRestaurant) showView("restaurant");
         else if (state.user) afterAuth();
