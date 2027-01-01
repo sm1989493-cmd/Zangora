@@ -104,9 +104,9 @@ const I18N = {
     trackHint: "Suis ta commande dans « Mes commandes » avec ton code et ton numéro.",
     findOrder: "Retrouver une commande", orderCode: "Code de commande",
     search: "Chercher", noOrderFound: "Aucune commande trouvée avec ce code et ce numéro.",
-    status_nouvelle: "Nouvelle commande", status_acceptee: "Acceptée",
-    status_en_preparation: "En préparation", status_prete: "Prête",
-    status_terminee: "Terminée", status_annulee: "Annulée",
+    status_nouvelle: "Commande reçue", status_acceptee: "Confirmée",
+    status_en_preparation: "En préparation", status_prete: "Prête / En livraison",
+    status_terminee: "Récupérée / Livrée", status_annulee: "Annulée",
     welcome: "Bienvenue", login: "Se connecter", signup: "S'inscrire",
     logout: "Se déconnecter", myRestaurant: "Mon restaurant",
     createRestaurant: "Je suis un restaurant", clientSpace: "Espace client",
@@ -169,9 +169,9 @@ const I18N = {
     trackHint: "Track your order in “My orders” with your code and phone number.",
     findOrder: "Find an order", orderCode: "Order code",
     search: "Search", noOrderFound: "No order found with this code and number.",
-    status_nouvelle: "New order", status_acceptee: "Accepted",
-    status_en_preparation: "Being prepared", status_prete: "Ready",
-    status_terminee: "Completed", status_annulee: "Cancelled",
+    status_nouvelle: "Order received", status_acceptee: "Confirmed",
+    status_en_preparation: "Being prepared", status_prete: "Ready / Out for delivery",
+    status_terminee: "Picked up / Delivered", status_annulee: "Cancelled",
     welcome: "Welcome", login: "Log in", signup: "Sign up",
     logout: "Log out", myRestaurant: "My restaurant",
     createRestaurant: "I run a restaurant", clientSpace: "Customer space",
@@ -1965,10 +1965,15 @@ function openCheckout(restaurantId) {
       showError(checkoutErrorMessage(lastError, fr));
       return;
     }
-    const items = lines.map(({ dish, qty }) => ({
-      order_id: orderId, dish_id: dish.id, dish_name: dish.name,
-      unit_price: dish.price, quantity: qty
-    }));
+    const itemsByKey = new Map();
+    lines.forEach(({ dish, qty, note }) => {
+      const key = dish.id + "|" + dish.price + "|" + String(note || "").trim();
+      const existing = itemsByKey.get(key);
+      if (existing) existing.quantity += qty;
+      else itemsByKey.set(key, { order_id: orderId, dish_id: dish.id,
+        dish_name: dish.name, unit_price: dish.price, quantity: qty });
+    });
+    const items = [...itemsByKey.values()];
     const { error: itemsError } = await sb.from("order_items").insert(items);
     if (itemsError) {
       console.error("Zangora lignes commande:", itemsError.code || "", itemsError.message || itemsError);
@@ -1985,7 +1990,7 @@ function openCheckout(restaurantId) {
     saveCart(); saveCartModes(); updateCartBadge();
     saveJSON("zangora_customer", { name, phone: phone.full, address: mode === "livraison" ? address : (savedCustomer.address || "") });
     state.myOrders = state.myOrders.filter((o) => o.code !== code);
-    state.myOrders.unshift({ code, phone: phone.full, restaurant: r.name, restaurantId: r.id, total: totals.total, status: "nouvelle", createdAt: new Date().toISOString() });
+    state.myOrders.unshift({ code, phone: phone.full, restaurant: r.name, restaurantId: r.id, restaurantPhone: r.whatsapp || "", mode, address: mode === "livraison" ? address : "", total: totals.total, status: "nouvelle", createdAt: new Date().toISOString() });
     state.orderStatuses[code] = "nouvelle";
     localStorage.setItem("zangora_my_orders", JSON.stringify(state.myOrders.slice(0, 30)));
     toast(fr ? "Commande envoyée au restaurant" : "Order sent to the restaurant");
@@ -1998,7 +2003,7 @@ function openCheckout(restaurantId) {
           ? "C'est envoyé au restaurant. Garde ce code pour suivre ton plat, tu peux le copier directement :"
           : "Sent to the restaurant. Keep this code to track your food, you can copy it directly:"}</p>
         <div class="order-steps order-steps-client" aria-label="${fr ? "Étapes de la commande" : "Order steps"}">
-          ${orderStepsHTML("nouvelle", fr)}
+          ${orderStepsHTML("nouvelle", fr, mode)}
         </div>
         <div class="cart-success-actions">
           <button class="btn primary" id="copyOrderCode">📋 ${fr ? "Copier le code" : "Copy the code"}</button>
@@ -2093,34 +2098,125 @@ async function fetchOrderByCode(code, phone) {
   }
   return { row: null, error: lastError };
 }
-const ORDER_STEP_LABELS = {
-  fr: ["Reçue", "Acceptée", "Préparation", "Prête", "Terminée"],
-  en: ["Received", "Accepted", "Preparing", "Ready", "Completed"]
-};
-function orderNextHint(status, fr) {
-  const hints = fr ? {
-    nouvelle: "Le restaurant a reçu ta commande. Il doit l'accepter.",
-    acceptee: "Le restaurant a accepté. La préparation va commencer.",
-    en_preparation: "Ton plat est en préparation.",
-    prete: "C'est prêt ! Le restaurant te contacte pour le retrait ou la livraison.",
-    terminee: "Commande terminée. Merci !"
+/* Parcours façon AliExpress, adapté aux restaurants et au mode choisi.
+   Statuts en base inchangés (nouvelle, acceptee, en_preparation,
+   prete, terminee, annulee) : seuls les libellés changent selon le
+   mode, donc aucun SQL à exécuter et les anciennes commandes
+   s'affichent correctement.
+   RETRAIT   : Reçue -> Confirmée -> Prête à récupérer -> Récupérée
+   LIVRAISON : Reçue -> Confirmée -> En livraison -> Livrée
+   La préparation est OPTIONNELLE (bouton secondaire côté restaurant,
+   pour les plats à cuisiner) : une boisson passe directement de
+   Confirmée à Prête / En livraison. L'étape Préparation ne
+   s'affiche que si le restaurant l'a choisie. */
+function orderModeOf(orderOrMode) {
+  const mode = typeof orderOrMode === "string"
+    ? orderOrMode : (orderOrMode && orderOrMode.mode);
+  return mode === "livraison" ? "livraison" : "retrait";
+}
+function statusLabel(status, mode, fr) {
+  const livraison = orderModeOf(mode) === "livraison";
+  const labels = fr ? {
+    nouvelle: "Commande reçue",
+    acceptee: "Confirmée par le restaurant",
+    en_preparation: "En préparation",
+    prete: livraison ? "En livraison" : "Prête à récupérer",
+    terminee: livraison ? "Livrée" : "Récupérée",
+    annulee: "Annulée"
   } : {
-    nouvelle: "The restaurant received your order. It still needs to accept it.",
-    acceptee: "The restaurant accepted. Preparation will start soon.",
-    en_preparation: "Your food is being prepared.",
-    prete: "It is ready! The restaurant will contact you for pickup or delivery.",
-    terminee: "Order completed. Thank you!"
+    nouvelle: "Order received",
+    acceptee: "Confirmed by the restaurant",
+    en_preparation: "Being prepared",
+    prete: livraison ? "Out for delivery" : "Ready for pickup",
+    terminee: livraison ? "Delivered" : "Picked up",
+    annulee: "Cancelled"
+  };
+  return labels[status] || status;
+}
+function orderStepsFor(status, mode, fr) {
+  const livraison = orderModeOf(mode) === "livraison";
+  const steps = [
+    ["nouvelle", fr ? "Reçue" : "Received"],
+    ["acceptee", fr ? "Confirmée" : "Confirmed"]
+  ];
+  /* Préparation seulement si le restaurant l'a choisie. */
+  if (status === "en_preparation")
+    steps.push(["en_preparation", fr ? "Préparation" : "Preparing"]);
+  steps.push(["prete", livraison
+    ? (fr ? "En livraison" : "On its way")
+    : (fr ? "Prête à récupérer" : "Ready for pickup")]);
+  steps.push(["terminee", livraison
+    ? (fr ? "Livrée" : "Delivered")
+    : (fr ? "Récupérée" : "Picked up")]);
+  return steps;
+}
+function orderNextHint(status, fr, mode) {
+  const livraison = orderModeOf(mode) === "livraison";
+  const hints = fr ? {
+    nouvelle: "Le restaurant a reçu ta commande. Il doit la confirmer.",
+    acceptee: livraison
+      ? "Commande confirmée par le restaurant. Elle partira bientôt en livraison."
+      : "Commande confirmée par le restaurant. On te préviendra quand elle sera prête à récupérer.",
+    en_preparation: "Le restaurant prépare ta commande.",
+    prete: livraison
+      ? "Ton livreur est en route. Garde ton téléphone près de toi."
+      : "C'est prêt ! Tu peux venir récupérer ta commande au restaurant.",
+    terminee: livraison
+      ? "Commande livrée. Merci et bon appétit !"
+      : "Commande récupérée. Merci et bon appétit !"
+  } : {
+    nouvelle: "The restaurant received your order. It still needs to confirm it.",
+    acceptee: livraison
+      ? "Confirmed by the restaurant. It will go out for delivery soon."
+      : "Confirmed by the restaurant. We will tell you when it is ready for pickup.",
+    en_preparation: "The restaurant is preparing your order.",
+    prete: livraison
+      ? "Your rider is on the way. Keep your phone nearby."
+      : "It is ready! You can come and pick up your order at the restaurant.",
+    terminee: livraison
+      ? "Order delivered. Thank you, enjoy your meal!"
+      : "Order picked up. Thank you, enjoy your meal!"
   };
   return hints[status] || "";
 }
-function orderStepsHTML(status, fr) {
+function orderStepsHTML(status, fr, mode) {
   if (status === "annulee")
     return `<p class="order-cancelled">${fr ? "Commande annulée" : "Order cancelled"}</p>`;
-  const idx = Math.max(0, STATUS_STEPS.indexOf(status));
-  const labels = ORDER_STEP_LABELS[fr ? "fr" : "en"];
-  return labels.map((label, i) =>
+  const steps = orderStepsFor(status, mode, fr);
+  const idx = Math.max(0, steps.findIndex(([key]) => key === status));
+  return steps.map(([, label], i) =>
     `<span class="order-step ${i < idx ? "done" : i === idx ? "current" : ""}">
        <i>${i < idx ? "✓" : i + 1}</i><small>${label}</small></span>`).join("");
+}
+/* Lignes identiques fusionnées à l'affichage : même plat et même
+   prix, quantités additionnées. Les notes restent sur la commande. */
+function mergedOrderItems(items) {
+  const byKey = new Map();
+  (items || []).forEach((i) => {
+    const key = String(i.dish_name || "") + "|" + Number(i.unit_price || 0);
+    const existing = byKey.get(key);
+    if (existing) existing.quantity += Number(i.quantity || 0);
+    else byKey.set(key, { dish_name: i.dish_name,
+      unit_price: i.unit_price, quantity: Number(i.quantity || 0) });
+  });
+  return [...byKey.values()];
+}
+function orderItemsHTML(items) {
+  return mergedOrderItems(items).map((i) =>
+    `<div class="kv"><span>${i.quantity} × ${esc(i.dish_name)}</span><span>${fcfa(i.unit_price * i.quantity)}</span></div>`).join("");
+}
+/* Confirmation de réception façon AliExpress. Sans compte, le client
+   ne peut pas écrire le statut en base : on garde sa confirmation sur
+   son téléphone, sans faux succès, et le restaurant peut toujours
+   terminer la commande de son côté. */
+function receptionConfirmed(code) {
+  const all = loadJSON("zangora_reception_confirmed", {});
+  return Boolean(all[normalizeOrderCodeInput(code)]);
+}
+function confirmReception(code) {
+  const all = loadJSON("zangora_reception_confirmed", {});
+  all[normalizeOrderCodeInput(code)] = new Date().toISOString();
+  saveJSON("zangora_reception_confirmed", all);
 }
 
 async function renderOrders() {
@@ -2133,8 +2229,8 @@ async function renderOrders() {
     data-order-filter="${key}">${label}</button>`;
   const filterChips = `<div class="order-filter-chips">
     ${chip("all", fr ? "Toutes" : "All")}${chip("topay", fr ? "À payer" : "To pay")}
-    ${chip("preparing", fr ? "En préparation" : "Preparing")}
-    ${chip("ready", fr ? "Prêtes / livraison" : "Ready / delivery")}
+    ${chip("preparing", fr ? "En cours" : "In progress")}
+    ${chip("ready", fr ? "Prêtes / en livraison" : "Ready / on its way")}
     ${chip("review", fr ? "Ajouter un avis" : "Add a review")}
     ${chip("history", fr ? "Historique" : "History")}</div>`;
   $("#ordersContent").innerHTML = `<p class="orders-intro">${fr
@@ -2178,13 +2274,13 @@ async function renderOrders() {
       return;
     }
     state.orderStatuses[o.code] = row.status;
-    box.querySelector("[data-status]").textContent = t("status_" + row.status);
+    box.querySelector("[data-status]").textContent = statusLabel(row.status, row.mode || o.mode, fr);
     box.querySelector("[data-status]").className =
       "status-pill" + (row.status === "terminee" || row.status === "prete" ? " done"
         : row.status === "annulee" ? " cancel" : "");
-    box.querySelector("[data-track]").innerHTML = trackHTML(row) +
-      (row.status === "terminee" && o.restaurantId
-        ? `<button class="btn" style="margin-top:10px" data-review="${o.restaurantId}">✏️ ${t("writeReview")}</button>` : "");
+    /* On garde mode et adresse à jour sur ce téléphone. */
+    o.mode = row.mode || o.mode;
+    box.querySelector("[data-track]").innerHTML = trackHTML(row, o);
   });
   $("#findOrderForm").onsubmit = async (e) => {
     e.preventDefault();
@@ -2215,14 +2311,19 @@ async function renderOrders() {
       /* On garde la commande sur ce téléphone aussi, pour la retrouver
          ensuite sans retaper le code ni le numéro. */
       if (!state.myOrders.some((o) => normalizeOrderCodeInput(o.code) === row.order_code)) {
+        const foundRest = state.restaurants.find((x) => x.name === row.restaurant_name);
         state.myOrders.unshift({ code: row.order_code, phone,
-          restaurant: row.restaurant_name, total: row.total, status: row.status });
+          restaurant: row.restaurant_name,
+          restaurantId: foundRest ? foundRest.id : "",
+          restaurantPhone: foundRest ? (foundRest.whatsapp || "") : "",
+          mode: row.mode, total: row.total, status: row.status });
         localStorage.setItem("zangora_my_orders", JSON.stringify(state.myOrders.slice(0, 30)));
       }
       state.orderStatuses[row.order_code] = row.status;
       box.innerHTML = `<div class="found-order-ok">
         <h3>${esc(row.restaurant_name)} — ${esc(row.order_code)}</h3>
-        <span class="status-pill">${t("status_" + row.status)}</span>${trackHTML(row)}</div>`;
+        <span class="status-pill">${statusLabel(row.status, row.mode, fr)}</span>${trackHTML(row,
+          state.myOrders.find((o) => normalizeOrderCodeInput(o.code) === row.order_code))}</div>`;
     } else {
       box.innerHTML = `<p class="form-error">${fr
         ? "Commande pas retrouvée. Vérifie bien : 1) le code, par exemple ZG-AB12 ; 2) le numéro WhatsApp utilisé pour commander, par exemple 70 00 00 00, avec ou sans +226. Si tu as commandé avec un autre numéro, écris celui-là."
@@ -2230,14 +2331,45 @@ async function renderOrders() {
     }
   };
 }
-function trackHTML(row) {
-  if (row.status === "annulee") return `<p class="muted">${t("status_annulee")}</p>`;
-  const idx = STATUS_STEPS.indexOf(row.status);
-  const items = (row.items || []).map((i) =>
-    `<div class="kv"><span>${i.quantity} × ${esc(i.dish_name)}</span><span>${fcfa(i.unit_price * i.quantity)}</span></div>`).join("");
-  return `<div class="order-steps">${orderStepsHTML(row.status, state.lang !== "en")}</div>
-    <p class="order-next-hint">${orderNextHint(row.status, state.lang !== "en")}</p>
-    ${items}<div class="kv total"><span>${t("total")}</span><span>${fcfa(row.total)}</span></div>`;
+function trackHTML(row, localOrder) {
+  const fr = state.lang !== "en";
+  if (row.status === "annulee")
+    return `<p class="muted">${statusLabel("annulee", row.mode, fr)}</p>`;
+  const mode = orderModeOf(row.mode || (localOrder && localOrder.mode));
+  const livraison = mode === "livraison";
+  const rest = (localOrder && localOrder.restaurantId)
+    ? restaurantById(localOrder.restaurantId)
+    : state.restaurants.find((x) => x.name === row.restaurant_name);
+  const restPhone = (localOrder && localOrder.restaurantPhone) ||
+    (rest && rest.whatsapp) || "";
+  const address = (localOrder && localOrder.address) || row.address || "";
+  const confirmed = receptionConfirmed(row.order_code);
+  const canConfirm = (row.status === "prete" || row.status === "terminee") && !confirmed;
+  return `<div class="order-steps">${orderStepsHTML(row.status, fr, mode)}</div>
+    <p class="order-next-hint">${orderNextHint(row.status, fr, mode)}</p>
+    <p class="muted small order-mode-line">${livraison
+      ? "🛵 " + (fr ? "Livraison" : "Delivery") + (address ? " · 📍 " + esc(address) : "")
+      : "🏃 " + (fr ? "Retrait au restaurant : tu viens récupérer toi-même."
+                    : "Pickup at the restaurant: you come and collect it yourself.")}</p>
+    ${orderItemsHTML(row.items)}
+    ${row.delivery_fee ? `<div class="kv"><span>${t("deliveryFee")}</span><span>${fcfa(row.delivery_fee)}</span></div>` : ""}
+    <div class="kv total"><span>${t("total")}</span><span>${fcfa(row.total)}</span></div>
+    ${confirmed ? `<p class="reception-thanks">✅ ${fr
+      ? "Réception confirmée sur ce téléphone. Merci, bon appétit !"
+      : "Receipt confirmed on this phone. Thank you, enjoy your meal!"}</p>` : ""}
+    ${canConfirm ? `<button class="btn primary full confirm-reception-btn"
+      data-confirm-reception="${esc(row.order_code)}">✅ ${fr
+      ? "Confirmer la réception" : "Confirm receipt"}</button>
+      <p class="muted small">${fr
+        ? (livraison ? "Appuie seulement quand le livreur t'a remis ta commande."
+                     : "Appuie seulement quand tu as récupéré ta commande.")
+        : (livraison ? "Tap only when the rider has handed you your order."
+                     : "Tap only when you have picked up your order.")}</p>` : ""}
+    <div class="row-gap">
+      ${restPhone ? `<a class="btn small-btn" href="tel:${esc(String(restPhone).replace(/[^\d+]/g, ""))}">📞 ${fr ? "Appeler le restaurant" : "Call the restaurant"}</a>` : ""}
+      ${(confirmed || row.status === "terminee") && rest
+        ? `<button class="btn small-btn" data-review="${rest.id}">✏️ ${t("writeReview")}</button>` : ""}
+    </div>`;
 }
 
 /* ---------- Scanner QR : feuille du bas, comme la capture d'Aziz ---------- */
@@ -2821,7 +2953,7 @@ async function refreshMyOrderStatuses() {
 const ORDER_FILTERS = {
   all: null,
   topay: ["prete"],
-  preparing: ["acceptee", "en_preparation"],
+  preparing: ["nouvelle", "acceptee", "en_preparation"],
   ready: ["prete"],
   review: ["terminee"],
   history: ["terminee", "annulee"]
@@ -3057,10 +3189,10 @@ function renderAccount() {
       <span class="orders-treat-icon" aria-hidden="true">🔔</span>
       <span><strong>${fr ? "Commandes à traiter" : "Orders to handle"} · ${state.ordersToTreatCount}</strong>
       <small>${state.newOrdersCount > 0
-        ? (fr ? state.newOrdersCount + " nouvelle(s) à accepter. Appuie ici, tu arrives directement sur la commande."
-              : state.newOrdersCount + " new to accept. Tap here to go straight to the order.")
-        : (fr ? "Appuie ici pour continuer : préparer, prête, terminée."
-              : "Tap here to continue: prepare, ready, complete.")}</small></span>
+        ? (fr ? state.newOrdersCount + " nouvelle(s) à confirmer. Appuie ici, tu arrives directement sur la commande."
+              : state.newOrdersCount + " new to confirm. Tap here to go straight to the order.")
+        : (fr ? "Appuie ici pour continuer : prête à récupérer ou en livraison, puis récupérée ou livrée."
+              : "Tap here to continue: ready for pickup or out for delivery, then picked up or delivered.")}</small></span>
       ${state.newOrdersCount > 0 ? `<em class="orders-treat-badge">${state.newOrdersCount}</em>` : ""}
       <span class="acc-card-arrow" aria-hidden="true">›</span>
     </button>` : "";
@@ -3140,8 +3272,8 @@ function renderAccount() {
         <button class="acc-see-all" data-order-filter="all">${fr ? "Voir tout" : "See all"} ›</button></div>
       <div class="acc-icon-row acc-orders-row">
         ${orderItem("🧾", fr ? "À payer" : "To pay", "topay")}
-        ${orderItem("🍲", fr ? "En préparation" : "Preparing", "preparing")}
-        ${orderItem("🛵", fr ? "Prêtes / livraison" : "Ready / delivery", "ready")}
+        ${orderItem("🧾", fr ? "En cours" : "In progress", "preparing")}
+        ${orderItem("🛵", fr ? "Prêtes / en livraison" : "Ready / on its way", "ready")}
         ${orderItem("✏️", fr ? "Ajouter un avis" : "Add a review", "review")}
         ${orderItem("🕘", fr ? "Historique" : "History", "history")}
       </div>
@@ -3537,8 +3669,8 @@ async function askAssistant(question) {
              buttons: [btn(L("Ouvrir le scanner", "Open the scanner"), "scan")] };
   }
   if (has("suivi", "suivre", "track", "code de commande", "ma commande", "my order", "commande est ou")) {
-    return { text: L("Après ta commande, appuie sur « Suivre ma commande » : tu vois l'avancement sans retaper quoi que ce soit : 1 Reçue, 2 Acceptée, 3 Préparation, 4 Prête, 5 Terminée. Sur un autre téléphone, va dans Mes commandes → Retrouver une commande, écris ton code par exemple ZG-AB12 et ton numéro local par exemple 70 00 00 00, sans +226. Restaurant : quand une commande arrive, appuie sur la grande alerte ou sur « Commandes à traiter », tu arrives directement dessus, puis gros bouton Accepter, Préparer, C'est prêt, Terminer.",
-                     "After ordering, tap “Track my order”: you see the progress without typing anything again: 1 Received, 2 Accepted, 3 Preparing, 4 Ready, 5 Completed. On another phone, go to My orders → Find an order, enter your code e.g. ZG-AB12 and your local number e.g. 70 00 00 00, without +226. Restaurants: when an order arrives, tap the big alert or “Orders to handle”, you land straight on it, then the big Accept, Prepare, Ready, Complete button."),
+    return { text: L("Après ta commande, appuie sur « Suivre ma commande » : tu vois l'avancement sans retaper quoi que ce soit. En retrait : 1 Reçue, 2 Confirmée, 3 Prête à récupérer, 4 Récupérée. En livraison : 1 Reçue, 2 Confirmée, 3 En livraison (ton livreur est en route), 4 Livrée. La préparation n'est jamais obligatoire, une boisson déjà prête passe directement à l'étape suivante. Quand c'est prêt ou livré, appuie sur « Confirmer la réception ». Sur un autre téléphone, va dans Mes commandes → Retrouver une commande, écris ton code par exemple ZG-AB12 et ton numéro local par exemple 70 00 00 00, sans +226. Restaurant : quand une commande arrive, appuie sur la grande alerte ou sur « Commandes à traiter », puis gros bouton Confirmer la commande, ensuite C'est prêt à récupérer ou Envoyer en livraison selon le mode du client.",
+                     "After ordering, tap “Track my order”: you see the progress without typing anything again. Pickup: 1 Received, 2 Confirmed, 3 Ready for pickup, 4 Picked up. Delivery: 1 Received, 2 Confirmed, 3 Out for delivery (your rider is on the way), 4 Delivered. Preparation is never compulsory: a drink that is already ready goes straight to the next step. When it is ready or delivered, tap “Confirm receipt”. On another phone, go to My orders → Find an order, enter your code e.g. ZG-AB12 and your local number e.g. 70 00 00 00, without +226. Restaurants: when an order arrives, tap the big alert or “Orders to handle”, then the big Confirm button, then Ready for pickup or Send out for delivery depending on the customer's choice."),
              buttons: [btn(t("myOrders"), "orders")] };
   }
   if (has("payer", "paiement", "pay", "payment", "especes", "cash", "carte bancaire", "mobile money")) {
@@ -3953,14 +4085,14 @@ async function renderRestaurant() {
 
     ${accSection("commandes", fr ? "Commandes du jour" : "Today's orders",
       state.newOrdersCount > 0
-        ? (fr ? state.newOrdersCount + " nouvelle(s) commande(s) à accepter" : state.newOrdersCount + " new order(s) to accept")
+        ? (fr ? state.newOrdersCount + " nouvelle(s) commande(s) à confirmer" : state.newOrdersCount + " new order(s) to confirm")
         : state.ordersToTreatCount > 0
         ? (fr ? state.ordersToTreatCount + " commande(s) à traiter" : state.ordersToTreatCount + " order(s) to handle")
-        : (fr ? "Accepter, préparer, prête, terminée" : "Accept, prepare, ready, complete"), `
+        : (fr ? "Confirmer, prête à récupérer ou en livraison, récupérée ou livrée" : "Confirm, ready for pickup or out for delivery, picked up or delivered"), `
       <div class="kv"><span>🔔 ${fr ? "Son des nouvelles commandes" : "New order sound"}</span>
         <span class="switch"><input type="checkbox" id="soundToggle" ${state.soundOn ? "checked" : ""}><i></i></span></div>
       <p class="muted small">${fr
-        ? "Le son fonctionne tant que Zangora est ouvert sur ton téléphone. La grande alerte reste affichée jusqu'à ce que tu acceptes la commande."
+        ? "Le son fonctionne tant que Zangora est ouvert sur ton téléphone. La grande alerte reste affichée jusqu'à ce que tu confirmes la commande."
         : "The sound works while Zangora is open on your phone."}</p>
       <button class="btn" id="testSound">${fr ? "Tester le son" : "Test the sound"}</button>
       <div id="restaurantOrders" style="margin-top:12px"><p class="muted">…</p></div>`,
@@ -4566,10 +4698,10 @@ function ordersTreatCardHTML(fr) {
     <span class="orders-treat-icon" aria-hidden="true">🔔</span>
     <span><strong>${fr ? "Commandes à traiter" : "Orders to handle"} · ${state.ordersToTreatCount}</strong>
     <small>${state.newOrdersCount > 0
-      ? (fr ? state.newOrdersCount + " nouvelle(s) à accepter. Appuie ici, tu arrives directement sur la commande."
-            : state.newOrdersCount + " new to accept. Tap here to go straight to the order.")
-      : (fr ? "Appuie ici pour continuer : préparer, prête, terminée."
-            : "Tap here to continue: prepare, ready, complete.")}</small></span>
+      ? (fr ? state.newOrdersCount + " nouvelle(s) à confirmer. Appuie ici, tu arrives directement sur la commande."
+            : state.newOrdersCount + " new to confirm. Tap here to go straight to the order.")
+      : (fr ? "Appuie ici pour continuer : prête à récupérer ou en livraison, puis récupérée ou livrée."
+            : "Tap here to continue: ready for pickup or out for delivery, then picked up or delivered.")}</small></span>
     ${state.newOrdersCount > 0 ? `<em class="orders-treat-badge">${state.newOrdersCount}</em>` : ""}
     <span class="acc-card-arrow" aria-hidden="true">›</span>
   </button>`;
@@ -4636,7 +4768,7 @@ async function loadRestaurantOrders(r) {
       <div class="stat-card"><b>${todays.length}</b>${fr ? "Commandes aujourd'hui" : "Orders today"}</div>
       <div class="stat-card"><b>${fcfa(todays.reduce((a, o) => a + o.total, 0))}</b>${fr ? "Total aujourd'hui" : "Total today"}</div>
       <div class="stat-card"><b>${orders.length}</b>${fr ? "Commandes au total" : "Total orders"}</div>
-      <div class="stat-card"><b>${fcfa(done.reduce((a, o) => a + o.total, 0))}</b>${fr ? "Commandes terminées" : "Completed orders"}</div>
+      <div class="stat-card"><b>${fcfa(done.reduce((a, o) => a + o.total, 0))}</b>${fr ? "Récupérées / livrées" : "Picked up / delivered"}</div>
       <div class="stat-card"><b>${(state.myDishes || []).filter((d) => d.is_published).length}</b>${fr ? "Plats publiés" : "Published dishes"}</div>
       <div class="stat-card"><b>${rating ? "★ " + rating.avg : "—"}</b>${rating ? rating.count + " " + t("reviews").toLowerCase() : (fr ? "Pas encore d'avis" : "No reviews yet")}</div>
     </div>`;
@@ -4652,11 +4784,11 @@ async function loadRestaurantOrders(r) {
         <span><strong>${esc(o.order_code)}</strong> · ${esc(o.customer_name || "")}<br>
         <span class="muted small">${new Date(o.created_at).toLocaleString(fr ? "fr-FR" : "en-GB")} ·
         ${o.mode === "livraison" ? "🛵 " + t("delivery") : "🏃 " + t("pickup")}</span></span>
-        <span class="status-pill ${o.status === "terminee" || o.status === "prete" ? "done" : o.status === "annulee" ? "cancel" : ""}">${t("status_" + o.status)}</span>
+        <span class="status-pill ${o.status === "terminee" || o.status === "prete" ? "done" : o.status === "annulee" ? "cancel" : ""}">${statusLabel(o.status, o.mode, fr)}</span>
       </div>
-      <div class="order-steps">${orderStepsHTML(o.status, fr)}</div>
+      <div class="order-steps">${orderStepsHTML(o.status, fr, o.mode)}</div>
       ${(o.order_items || []).length
-        ? (o.order_items || []).map((i) => `<div class="kv"><span>${i.quantity} × ${esc(i.dish_name)}</span><span>${fcfa(i.unit_price * i.quantity)}</span></div>`).join("")
+        ? orderItemsHTML(o.order_items)
         : `<p class="muted small">${fr ? "Plats non détaillés pour cette commande." : "Dishes not detailed for this order."}</p>`}
       <div class="kv total"><span>${t("total")} ${fr ? "à recevoir" : "to receive"}</span><span>${fcfa(o.total)}</span></div>
       ${o.address ? `<p class="rest-order-address">📍 ${esc(o.address)}</p>` : ""}
@@ -4666,8 +4798,8 @@ async function loadRestaurantOrders(r) {
         <a class="btn small-btn" href="tel:${esc(phoneDigits)}">📞 ${esc(o.customer_phone || "")}</a>
         ${waDigits ? `<a class="btn small-btn" target="_blank" rel="noopener"
           href="https://wa.me/${esc(waDigits)}?text=${encodeURIComponent((fr ? "Bonjour, c'est " : "Hello, this is ") + r.name + (fr ? " pour ta commande " : " about your order ") + o.order_code)}">💬 WhatsApp</a>` : ""}
-        ${o.status !== "terminee" && o.status !== "annulee"
-          ? `<button class="btn small-btn danger" data-order-cancel="${o.id}">${fr ? "Annuler" : "Cancel"}</button>` : ""}
+        ${["nouvelle", "acceptee", "en_preparation"].includes(o.status)
+          ? `<button class="btn small-btn danger" data-order-cancel="${o.id}" data-order-mode="${orderModeOf(o.mode)}">${fr ? "Annuler" : "Cancel"}</button>` : ""}
       </div></article>`;
   };
   box.innerHTML = `
@@ -4679,17 +4811,17 @@ async function loadRestaurantOrders(r) {
                  : "Today: " + todays.length + " order(s) · " + fcfa(todays.reduce((a, o) => a + o.total, 0))}</span>
     </div>
     ${active.length ? `<h3 class="rest-orders-title">🔔 ${fr ? "À traiter maintenant" : "Handle now"}</h3>` + active.map(orderCard).join("") : ""}
-    ${finished.length ? `<h3 class="rest-orders-title">${fr ? "Terminées et annulées" : "Completed and cancelled"}</h3>` + finished.slice(0, 20).map(orderCard).join("") : ""}
+    ${finished.length ? `<h3 class="rest-orders-title">${fr ? "Récupérées, livrées et annulées" : "Picked up, delivered and cancelled"}</h3>` + finished.slice(0, 20).map(orderCard).join("") : ""}
     ${!orders.length ? `<div class="empty"><span class="empty-icon">🧾</span>${fr
-      ? "Aucune commande pour le moment. Quand un client commande, elle apparaît ici en haut, avec un gros bouton Accepter."
-      : "No orders yet. When a customer orders, it appears here at the top, with a big Accept button."}</div>` : ""}`;
+      ? "Aucune commande pour le moment. Quand un client commande, elle apparaît ici en haut, avec un gros bouton Confirmer la commande."
+      : "No orders yet. When a customer orders, it appears here at the top, with a big Confirm button."}</div>` : ""}`;
   $$("#restaurantOrders [data-order-next]").forEach((b) =>
-    b.onclick = () => updateOrderStatus(b.dataset.orderNext, b.dataset.next, r, b));
+    b.onclick = () => updateOrderStatus(b.dataset.orderNext, b.dataset.next, r, b, b.dataset.orderMode));
   $$("#restaurantOrders [data-order-cancel]").forEach((b) =>
     b.onclick = () => {
       if (confirm(fr ? "Annuler cette commande ? Le client verra « Annulée » dans son suivi."
                      : "Cancel this order? The customer will see “Cancelled” in tracking."))
-        updateOrderStatus(b.dataset.orderCancel, "annulee", r, b);
+        updateOrderStatus(b.dataset.orderCancel, "annulee", r, b, b.dataset.orderMode);
     });
   if (state.focusRestaurantOrders) {
     openAccSection("commandes");
@@ -4702,21 +4834,58 @@ async function loadRestaurantOrders(r) {
   }
 }
 function nextStatusButton(o, fr) {
+  const livraison = orderModeOf(o.mode) === "livraison";
+  /* Un seul gros bouton principal, selon le mode du client.
+     La préparation n'est jamais imposée : bouton secondaire
+     optionnel, seulement pour les plats à cuisiner. */
   const flow = {
-    nouvelle: ["acceptee", fr ? "✅ Accepter la commande" : "✅ Accept the order"],
-    acceptee: ["en_preparation", fr ? "🍳 Préparer la commande" : "🍳 Start preparing"],
-    en_preparation: ["prete", fr ? "🛎️ C'est prêt" : "🛎️ It is ready"],
-    prete: ["terminee", fr ? "✔️ Terminer la commande" : "✔️ Complete the order"]
+    nouvelle: ["acceptee", fr ? "✅ Confirmer la commande" : "✅ Confirm the order"],
+    acceptee: ["prete", livraison
+      ? (fr ? "🛵 Envoyer en livraison" : "🛵 Send out for delivery")
+      : (fr ? "🛎️ C'est prêt à récupérer" : "🛎️ Ready for pickup")],
+    en_preparation: ["prete", livraison
+      ? (fr ? "🛵 Envoyer en livraison" : "🛵 Send out for delivery")
+      : (fr ? "🛎️ C'est prêt à récupérer" : "🛎️ Ready for pickup")],
+    prete: ["terminee", livraison
+      ? (fr ? "✔️ Marquer comme livrée" : "✔️ Mark as delivered")
+      : (fr ? "✔️ Le client a récupéré" : "✔️ Customer picked it up")]
   };
   const next = flow[o.status];
   if (!next) return "";
-  return `<button class="btn primary full rest-order-next" data-order-next="${o.id}" data-next="${next[0]}">${next[1]}</button>
-    <p class="muted small rest-order-next-hint">${fr
-      ? "Un seul appui, puis le client voit l'avancement dans son suivi."
-      : "One tap, then the customer sees the progress in tracking."}</p>`;
+  const hints = fr ? {
+    nouvelle: livraison
+      ? "Confirme d'abord. Ensuite, tu pourras l'envoyer en livraison, sans étape de préparation obligatoire."
+      : "Confirme d'abord. Ensuite, dis quand c'est prêt à récupérer, sans étape de préparation obligatoire.",
+    acceptee: livraison
+      ? "Une boisson ou un plat déjà prêt ? Envoie directement en livraison. La préparation est seulement si tu dois cuisiner."
+      : "Une boisson ou un plat déjà prêt ? Dis directement que c'est prêt. La préparation est seulement si tu dois cuisiner.",
+    en_preparation: livraison
+      ? "Quand c'est fini, envoie en livraison : le client verra « Ton livreur est en route »."
+      : "Quand c'est fini, dis que c'est prêt : le client viendra récupérer lui-même.",
+    prete: livraison
+      ? "Appuie quand le livreur a remis la commande au client."
+      : "Appuie quand le client est venu récupérer sa commande."
+  } : {
+    nouvelle: livraison
+      ? "Confirm first. Then you can send it out for delivery, with no compulsory preparation step."
+      : "Confirm first. Then say when it is ready for pickup, with no compulsory preparation step.",
+    acceptee: livraison
+      ? "A drink or a dish that is already ready? Send it straight out for delivery. Preparation is only if you need to cook."
+      : "A drink or a dish that is already ready? Say it is ready straight away. Preparation is only if you need to cook.",
+    en_preparation: livraison
+      ? "When it is done, send it out for delivery: the customer will see “Your rider is on the way”."
+      : "When it is done, say it is ready: the customer will come and pick it up.",
+    prete: livraison
+      ? "Tap when the rider has handed the order to the customer."
+      : "Tap when the customer has come to pick up the order."
+  };
+  return `<button class="btn primary full rest-order-next" data-order-next="${o.id}" data-next="${next[0]}" data-order-mode="${orderModeOf(o.mode)}">${next[1]}</button>
+    ${o.status === "acceptee" ? `<button class="btn full rest-order-prepare" data-order-next="${o.id}" data-next="en_preparation" data-order-mode="${orderModeOf(o.mode)}">${fr ? "🍳 Je prépare d'abord (optionnel)" : "🍳 I will prepare first (optional)"}</button>` : ""}
+    <p class="muted small rest-order-next-hint">${hints[o.status] || ""}</p>`;
 }
-async function updateOrderStatus(id, status, r, btn) {
+async function updateOrderStatus(id, status, r, btn, mode) {
   const fr = state.lang !== "en";
+  const livraison = orderModeOf(mode) === "livraison";
   if (btn) { btn.disabled = true; btn.textContent = fr ? "Enregistrement…" : "Saving…"; }
   const { data, error } = await sb.from("orders")
     .update({ status, updated_at: new Date().toISOString() }).eq("id", id).select("id");
@@ -4728,16 +4897,24 @@ async function updateOrderStatus(id, status, r, btn) {
     return;
   }
   const messages = fr ? {
-    acceptee: "Commande acceptée. Quand tu commences, appuie sur Préparer.",
+    acceptee: livraison
+      ? "Commande confirmée. Quand c'est prêt, appuie sur Envoyer en livraison."
+      : "Commande confirmée. Quand c'est prêt, appuie sur C'est prêt à récupérer.",
     en_preparation: "Préparation commencée. Le client le voit dans son suivi.",
-    prete: "Commande prête. Contacte le client pour le retrait ou la livraison.",
-    terminee: "Commande terminée. Merci !",
+    prete: livraison
+      ? "En livraison. Le client voit : ton livreur est en route."
+      : "Prête à récupérer. Le client peut venir chercher sa commande.",
+    terminee: livraison ? "Commande livrée. Merci !" : "Commande récupérée. Merci !",
     annulee: "Commande annulée."
   } : {
-    acceptee: "Order accepted. When you start, tap Prepare.",
+    acceptee: livraison
+      ? "Order confirmed. When it is ready, tap Send out for delivery."
+      : "Order confirmed. When it is ready, tap Ready for pickup.",
     en_preparation: "Preparation started. The customer can see it in tracking.",
-    prete: "Order ready. Contact the customer for pickup or delivery.",
-    terminee: "Order completed. Thank you!",
+    prete: livraison
+      ? "Out for delivery. The customer sees: your rider is on the way."
+      : "Ready for pickup. The customer can come and collect the order.",
+    terminee: livraison ? "Order delivered. Thank you!" : "Order picked up. Thank you!",
     annulee: "Order cancelled."
   };
   toast(messages[status] || (fr ? "Statut enregistré" : "Status saved"));
@@ -4745,6 +4922,7 @@ async function updateOrderStatus(id, status, r, btn) {
   await loadRestaurantOrders(r);
   checkNewOrders(false);
 }
+
 function playBell() {
   try {
     state.audioCtx = state.audioCtx || new (window.AudioContext || window.webkitAudioContext)();
@@ -4776,11 +4954,11 @@ function showNewOrderAlert(order) {
   alertBox.innerHTML = `<button type="button" class="order-alert-btn" id="openNewOrder">
     <span class="order-alert-icon" aria-hidden="true">🔔</span>
     <span class="order-alert-copy"><strong>${state.newOrdersCount > 1
-      ? (fr ? state.newOrdersCount + " nouvelles commandes à accepter" : state.newOrdersCount + " new orders to accept")
-      : (fr ? "Nouvelle commande à accepter" : "New order to accept")} ${esc(order.order_code || "")}</strong>
+      ? (fr ? state.newOrdersCount + " nouvelles commandes à confirmer" : state.newOrdersCount + " new orders to confirm")
+      : (fr ? "Nouvelle commande à confirmer" : "New order to confirm")} ${esc(order.order_code || "")}</strong>
     <small>${count ? count + (fr ? " plat(s) · " : " dish(es) · ") : ""}${fcfa(order.total)} · ${fr
-      ? "Appuie ici : tu arrives directement sur la commande, puis sur Accepter."
-      : "Tap here: you go straight to the order, then tap Accept."}</small></span>
+      ? "Appuie ici : tu arrives directement sur la commande, puis sur Confirmer la commande."
+      : "Tap here: you go straight to the order, then tap Confirm the order."}</small></span>
     <span class="order-alert-go">${fr ? "Voir ›" : "See ›"}</span></button>`;
   alertBox.hidden = false;
   $("#openNewOrder").onclick = () => openRestaurantOrders(order.id);
@@ -4909,7 +5087,7 @@ async function renderAdmin(force) {
       <span class="adm-row-main"><strong>${esc(o.order_code)} · ${esc(restName(o.restaurant_id))}</strong>
       <small>${esc(o.customer_name || "")} · ${adminDate(o.created_at, true)}</small></span>
       <span class="adm-row-side"><b>${fcfa(o.total)}</b>
-      <span class="status-pill ${o.status === "terminee" ? "done" : o.status === "annulee" ? "cancel" : ""}">${t("status_" + o.status)}</span></span>
+      <span class="status-pill ${o.status === "terminee" ? "done" : o.status === "annulee" ? "cancel" : ""}">${statusLabel(o.status, o.mode, fr)}</span></span>
     </button>`;
   const restRow = (r) => `
     <button class="adm-row" data-adm-rest="${r.id}">
@@ -5007,9 +5185,11 @@ async function renderAdmin(force) {
     </section>`;
   } else if (adminTab === "orders") {
     const filters = [["all", L("Toutes", "All")],
-      ["nouvelle", t("status_nouvelle")], ["acceptee", t("status_acceptee")],
-      ["en_preparation", t("status_en_preparation")], ["prete", t("status_prete")],
-      ["terminee", t("status_terminee")], ["annulee", t("status_annulee")]];
+      ["nouvelle", L("Reçues", "Received")], ["acceptee", L("Confirmées", "Confirmed")],
+      ["en_preparation", L("En préparation (optionnel)", "Preparing (optional)")],
+      ["prete", L("Prêtes / En livraison", "Ready / Out for delivery")],
+      ["terminee", L("Récupérées / Livrées", "Picked up / Delivered")],
+      ["annulee", L("Annulées", "Cancelled")]];
     const list = orders.filter((o) => adminOrderFilter === "all" || o.status === adminOrderFilter);
     body = `<section class="adm-card">
       <h3>${L("Toutes les commandes", "All orders")} · ${orders.length}</h3>
@@ -5224,7 +5404,7 @@ function openAdminRestaurant(id) {
     ${rOrders.length ? `<h3>${L("Ses dernières commandes", "Its latest orders")}</h3>
       ${rOrders.slice(0, 5).map((o) => `<div class="kv"><span><strong>${esc(o.order_code)}</strong>
         <small class="muted"> ${adminDate(o.created_at, true)}</small></span>
-        <span>${fcfa(o.total)} · ${t("status_" + o.status)}</span></div>`).join("")}` : ""}`;
+        <span>${fcfa(o.total)} · ${statusLabel(o.status, o.mode, fr)}</span></div>`).join("")}` : ""}`;
   $("#formModal").hidden = false;
   $("#admRestValidate").onclick = async () => {
     const ok = await adminWrite("restaurants",
@@ -5260,16 +5440,14 @@ function openAdminOrder(id) {
     ${o.address ? `<div class="kv"><span>${t("address")}</span><span>${esc(o.address)}</span></div>` : ""}
     ${o.note ? `<div class="kv"><span>${L("Note", "Note")}</span><span>${esc(o.note)}</span></div>` : ""}
     <h3>${L("Plats commandés", "Ordered dishes")}</h3>
-    ${items.length ? items.map((i) => `<div class="kv">
-      <span>${i.quantity} × ${esc(i.dish_name)}</span>
-      <span>${fcfa(i.unit_price * i.quantity)}</span></div>`).join("")
+    ${items.length ? orderItemsHTML(items)
       : `<p class="muted">${L("Détail des plats indisponible.", "Dish details unavailable.")}</p>`}
     <div class="kv"><span>${t("subtotal")}</span><span>${fcfa(o.subtotal)}</span></div>
     <div class="kv"><span>${t("deliveryFee")}</span><span>${fcfa(o.delivery_fee)}</span></div>
     <div class="kv total"><span>${t("total")}</span><span>${fcfa(o.total)}</span></div>
     <label>${L("Statut de la commande", "Order status")}
       <select id="admOrderStatus">${["nouvelle", "acceptee", "en_preparation", "prete", "terminee", "annulee"]
-        .map((s) => `<option value="${s}" ${o.status === s ? "selected" : ""}>${t("status_" + s)}</option>`).join("")}
+        .map((s) => `<option value="${s}" ${o.status === s ? "selected" : ""}>${statusLabel(s, o.mode, fr)}</option>`).join("")}
       </select></label>
     <button class="btn primary full" id="admOrderSave">${L("Enregistrer le statut", "Save status")}</button>`;
   $("#formModal").hidden = false;
@@ -5289,7 +5467,7 @@ const FAQ = {
     ["Comment scanner le QR code d'un restaurant ?",
      "Appuie sur le bouton vert Scanner en bas, pointe la caméra vers le QR code sur la table ou l'affiche du restaurant. Sa boutique s'ouvre directement."],
     ["Comment suivre ma commande ?",
-     "Après la commande, garde ton code (ex. ZG-8K2P). Dans « Mes commandes », tu vois l'avancement : nouvelle, acceptée, en préparation, prête, terminée."],
+     "Après la commande, garde ton code (ex. ZG-8K2P). Dans « Mes commandes », tu vois l'avancement selon ton choix. Retrait : reçue, confirmée, prête à récupérer, récupérée. Livraison : reçue, confirmée, en livraison, livrée. La préparation n'est jamais obligatoire. Quand tu as ta commande, appuie sur « Confirmer la réception »."],
     ["Je suis un restaurant, comment commencer ?",
      "Compte → Je suis un restaurant → S'inscrire. Connecte-toi avec Google ou ton email, remplis les informations de ton restaurant, publie tes plats avec photos et prix, puis télécharge ton affiche QR. C'est gratuit jusqu'au " + FREE_UNTIL + "."],
     ["Comment publier mes plats ?",
@@ -5311,7 +5489,7 @@ const FAQ = {
     ["How do I scan a restaurant QR code?",
      "Tap the green Scan button at the bottom and point the camera at the QR code on the table or the restaurant poster. Its shop opens right away."],
     ["How do I track my order?",
-     "Keep your code after ordering (e.g. ZG-8K2P). In “My orders” you see the progress: new, accepted, being prepared, ready, completed."],
+     "Keep your code after ordering (e.g. ZG-8K2P). In “My orders” you see the progress for your choice. Pickup: received, confirmed, ready for pickup, picked up. Delivery: received, confirmed, out for delivery, delivered. Preparation is never compulsory. When you have your order, tap “Confirm receipt”."],
     ["I run a restaurant, how do I start?",
      "Account → I run a restaurant → Sign up. Log in with Google or your email, fill in your restaurant details, publish your dishes with photos and prices, then download your QR poster. It is free until March 31, 2027."],
     ["How do I publish my dishes?",
@@ -5762,6 +5940,15 @@ function init() {
     }
     const navGo = e.target.closest("[data-nav-go]");
     if (navGo) showView(navGo.dataset.navGo);
+    const confirmReceptionBtn = e.target.closest("[data-confirm-reception]");
+    if (confirmReceptionBtn) {
+      const fr = state.lang !== "en";
+      confirmReception(confirmReceptionBtn.dataset.confirmReception);
+      toast(fr ? "Merci ! Réception confirmée sur ce téléphone. Bon appétit !"
+               : "Thank you! Receipt confirmed on this phone. Enjoy your meal!");
+      if (!$("#view-orders").hidden) renderOrders();
+      return;
+    }
     const review = e.target.closest("[data-review]");
     if (review) openReview(review.dataset.review);
     const checkout = e.target.closest("[data-checkout]");

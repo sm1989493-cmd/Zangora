@@ -108,7 +108,15 @@ dans Cloudflare Pages → **Custom domains**, sans refaire le site.
    en Essentiel gratuit. Écoute la cloche des nouvelles commandes.
 6. Sur ton téléphone restaurant, appuie sur la grande alerte ou sur
    « Commandes à traiter » : tu arrives directement sur la commande.
-   Gros bouton : Accepter, puis Préparer, puis C'est prêt, puis Terminer.
+   Gros bouton selon le mode du client, comme AliExpress.
+   Retrait : Confirmer la commande, puis C'est prêt à récupérer,
+   puis Le client a récupéré. Livraison : Confirmer la commande,
+   puis Envoyer en livraison, puis Marquer comme livrée.
+   La préparation n'est jamais obligatoire (bouton secondaire
+   « Je prépare d'abord », seulement pour les plats à cuisiner) :
+   une boisson déjà prête passe directement à l'étape suivante.
+   Côté client, quand c'est prêt ou livré, bouton
+   « Confirmer la réception » dans le suivi.
 7. Sur l'autre téléphone, appuie sur « Suivre ma commande ». Sur un
    troisième téléphone, Mes commandes → Retrouver une commande :
    code par exemple ZG-AB12 et numéro local par exemple 70 00 00 00,

@@ -1494,6 +1494,12 @@ body.quartier-locked{overflow:hidden}
 .rest-order-next{min-height:58px;font-size:18px!important;font-weight:750!important;margin-top:14px;
   box-shadow:0 10px 22px rgba(230,46,4,.25)}
 .rest-order-next-hint{text-align:center;margin-top:7px}
+.rest-order-prepare{min-height:48px;margin-top:9px;background:#fff!important;color:#555!important;
+  border:1.5px dashed #ddd!important;font-weight:650!important}
+.order-mode-line{text-align:center;margin:0 0 8px}
+.confirm-reception-btn{min-height:56px;font-size:17px!important;font-weight:750!important;margin-top:12px}
+.reception-thanks{background:#eefaf3;color:#087a54;border-radius:13px;padding:11px 13px;
+  font-weight:650;text-align:center}
 .rest-order-actions{margin-top:10px}
 .checkout-simple{background:#eefaf3;color:#087a54;border-radius:13px;padding:11px 13px;
   font-size:14px;font-weight:600;line-height:1.45}
