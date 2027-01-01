@@ -104,7 +104,7 @@ alter table public.reviews enable row level security;
 -- >>> REMPLACE par l'email Gmail d'Aziz (le même que ADMIN_EMAIL dans config.js)
 create or replace function public.is_admin() returns boolean
 language sql stable as $$
-  select coalesce(auth.jwt() ->> 'email', '') = 'REMPLACE-PAR-TON-EMAIL@gmail.com'
+  select coalesce(auth.jwt() ->> 'email', '') = 'sm1989493@gmail.com'
 $$;
 
 -- Restaurants

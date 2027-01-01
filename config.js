@@ -4,5 +4,5 @@
 window.ZANGORA_CONFIG = {
   SUPABASE_URL: "",
   SUPABASE_ANON_KEY: "",
-  ADMIN_EMAIL: ""
+  ADMIN_EMAIL: "sm1989493@gmail.com"
 };
