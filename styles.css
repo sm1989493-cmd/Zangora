@@ -1295,3 +1295,25 @@ body.quartier-locked{overflow:hidden}
   .rest-back,.rest-top-actions button{color:#262626}
 }
 @media (prefers-reduced-motion:reduce){.welcome-sheet{animation:none}}
+
+/* Vidéo courte des plats (30 s maximum) */
+.dish-photo-wrap{position:relative;display:block}
+.dish-photo-wrap .dish-photo,.dish-photo-wrap .cart-reco-photo{width:100%}
+.video-badge{position:absolute;left:8px;bottom:8px;z-index:2;display:inline-flex;align-items:center;gap:4px;
+  background:rgba(20,20,20,.78);color:#fff;font-size:11px;font-weight:600;line-height:1;
+  padding:5px 8px;border-radius:999px;pointer-events:none}
+.video-badge-inline{position:static;vertical-align:2px;background:#262626}
+.dish-video-wrap{position:relative;flex:0 0 100%;display:block}
+.dish-gallery .dish-video{width:100%}
+.dish-video{background:#000}
+.dish-video-field{margin:10px 0 14px;padding:12px;border:1px dashed #f0c9b8;border-radius:16px;background:#fffaf6}
+.dish-video-field p{margin:8px 0 0}
+.dish-video-preview{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:14px;background:#000;margin-top:10px}
+.video-progress{margin-top:10px}
+.video-progress-track{height:7px;border-radius:999px;background:#f3e2d8;overflow:hidden}
+.video-progress-track i{display:block;height:100%;width:0;border-radius:999px;
+  background:linear-gradient(120deg,var(--red),var(--orange));transition:width .2s ease}
+.video-progress span{display:block;margin-top:5px}
+@media (prefers-color-scheme:dark){
+  .dish-video-field{background:#fffaf6;color:#262626}
+}

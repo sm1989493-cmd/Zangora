@@ -41,7 +41,8 @@ create table if not exists public.dishes (
   price integer not null check (price >= 0),     -- FCFA
   old_price integer check (old_price is null or old_price > price),
   category text not null default 'Plats',
-  photo_url text,
+  photo_url text,                      -- couverture obligatoire du plat
+  video_url text,                      -- lien public Storage (voir video.sql), jamais de data URL
   is_published boolean not null default true,
   created_at timestamptz not null default now()
 );

@@ -238,6 +238,157 @@ const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g,
 const fcfa = (n) => Number(n || 0).toLocaleString("fr-FR").replace(/ /g, " ") + " FCFA";
 const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 
+/* ---------- Vidéo courte des plats ----------
+   Courte seulement (30 s, 8 Mo) pour protéger l'espace gratuit.
+   Le fichier vit dans Supabase Storage (bucket « dish-videos »),
+   jamais en data URL dans la base : seul le lien public est gardé
+   dans dishes.video_url. Voir supabase/video.sql. */
+const VIDEO_BUCKET = "dish-videos";
+const VIDEO_MAX_SECONDS = 30;
+const VIDEO_MAX_BYTES = 8 * 1024 * 1024;
+const hasDishVideo = (d) => Boolean(d && d.video_url);
+function videoBadgeHTML(d) {
+  if (!hasDishVideo(d)) return "";
+  const label = state.lang === "en" ? "Video" : "Vidéo";
+  return `<span class="video-badge" aria-label="${label}">▶ ${label}</span>`;
+}
+function formatVideoBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024 * 1024) return Math.max(1, Math.round(n / 1024)) + " Ko";
+  return (n / (1024 * 1024)).toFixed(1).replace(".", ",") + " Mo";
+}
+function formatVideoDuration(seconds) {
+  const n = Math.round(Number(seconds) || 0);
+  return n + " s";
+}
+/* Chemin Storage depuis l'URL publique, pour supprimer l'ancien fichier. */
+function dishVideoPathFromUrl(url) {
+  const marker = "/storage/v1/object/public/" + VIDEO_BUCKET + "/";
+  const i = String(url || "").indexOf(marker);
+  if (i < 0) return "";
+  try { return decodeURIComponent(String(url).slice(i + marker.length).split("?")[0]); }
+  catch (e) { return String(url).slice(i + marker.length).split("?")[0]; }
+}
+async function deleteDishVideoFile(url) {
+  const path = dishVideoPathFromUrl(url);
+  if (!path || !sb) return;
+  try { await sb.storage.from(VIDEO_BUCKET).remove([path]); } catch (e) { /* sans bloquer */ }
+}
+/* SQL vidéo pas encore exécuté par Aziz : colonne ou bucket absents. */
+function isVideoSetupError(error) {
+  const msg = norm(error && (error.message || error.error || error));
+  return msg.includes("video_url") || msg.includes("dish-videos") ||
+    msg.includes("bucket not found") || msg.includes("schema cache");
+}
+function readVideoDuration(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    let done = false;
+    const finish = (value, isError) => {
+      if (done) return;
+      done = true;
+      URL.revokeObjectURL(url);
+      if (isError) reject(value); else resolve(value);
+    };
+    const timer = setTimeout(() => finish(new Error("duration-timeout"), true), 15000);
+    video.preload = "metadata";
+    video.muted = true;
+    video.playsInline = true;
+    video.onloadedmetadata = () => {
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        clearTimeout(timer);
+        finish(video.duration);
+      } else {
+        /* Certains webm annoncent une durée infinie : on avance loin
+           pour forcer le navigateur à calculer la vraie durée. */
+        video.ondurationchange = () => {
+          if (Number.isFinite(video.duration) && video.duration > 0) {
+            clearTimeout(timer);
+            finish(video.duration);
+          }
+        };
+        try { video.currentTime = Number.MAX_SAFE_INTEGER; } catch (e) { /* ignoré */ }
+      }
+    };
+    video.onerror = () => { clearTimeout(timer); finish(new Error("video-unreadable"), true); };
+    video.src = url;
+  });
+}
+/* Refus doux et clair : format, poids, puis durée détectée. */
+async function validateDishVideo(file, fr) {
+  const type = String(file.type || "");
+  const name = String(file.name || "").toLowerCase();
+  const okType = type.startsWith("video/") ||
+    /\.(mp4|webm|mov|m4v|3gp)$/.test(name);
+  if (!okType) {
+    return { ok: false, message: fr
+      ? "Ce fichier n'est pas une vidéo. Choisis une vidéo de ton téléphone (mp4, webm ou mov)."
+      : "This file is not a video. Pick a video from your phone (mp4, webm or mov)." };
+  }
+  if (file.size > VIDEO_MAX_BYTES) {
+    return { ok: false, message: fr
+      ? `Cette vidéo est trop lourde (${formatVideoBytes(file.size)}). Maximum 8 Mo, pour protéger l'espace. Filme plus court ou en qualité plus légère.`
+      : `This video is too heavy (${formatVideoBytes(file.size)}). Maximum 8 MB, to protect storage. Film shorter or in lighter quality.` };
+  }
+  let duration;
+  try { duration = await readVideoDuration(file); }
+  catch (e) {
+    return { ok: false, message: fr
+      ? "Cette vidéo n'a pas pu être lue par le téléphone. Essaie une autre vidéo, en mp4 si possible."
+      : "This video could not be read by the phone. Try another video, mp4 if possible." };
+  }
+  if (duration > VIDEO_MAX_SECONDS + 0.5) {
+    return { ok: false, duration, message: fr
+      ? `Cette vidéo dure ${formatVideoDuration(duration)}, c'est trop long. Maximum 30 secondes, sinon il n'y aura plus d'espace. Coupe-la ou filme un petit moment du plat.`
+      : `This video is ${formatVideoDuration(duration)} long, that is too long. Maximum 30 seconds, otherwise storage will run out. Trim it or film a short moment of the dish.` };
+  }
+  return { ok: true, duration };
+}
+function dishVideoExtension(file) {
+  const fromName = String(file.name || "").toLowerCase().match(/\.(mp4|webm|mov|m4v|3gp)$/);
+  if (fromName) return fromName[1];
+  const type = String(file.type || "");
+  if (type.includes("webm")) return "webm";
+  if (type.includes("quicktime")) return "mov";
+  if (type.includes("3gpp")) return "3gp";
+  return "mp4";
+}
+/* Envoi vers Storage avec progression (XHR), repli sur le client Supabase. */
+async function uploadDishVideo(file, restaurantId, onProgress) {
+  const path = restaurantId + "/" + Date.now().toString(36) + "-" +
+    Math.random().toString(36).slice(2, 9) + "." + dishVideoExtension(file);
+  const { data: sessionData } = sb ? await sb.auth.getSession() : { data: null };
+  const token = sessionData && sessionData.session
+    ? sessionData.session.access_token : CFG.SUPABASE_ANON_KEY;
+  await new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", CFG.SUPABASE_URL.replace(/\/$/, "") +
+      "/storage/v1/object/" + VIDEO_BUCKET + "/" +
+      path.split("/").map(encodeURIComponent).join("/"));
+    xhr.setRequestHeader("apikey", CFG.SUPABASE_ANON_KEY);
+    xhr.setRequestHeader("Authorization", "Bearer " + token);
+    xhr.setRequestHeader("x-upsert", "false");
+    if (file.type) xhr.setRequestHeader("Content-Type", file.type);
+    xhr.upload.onprogress = (e) => {
+      if (onProgress && e.lengthComputable) onProgress(e.loaded / e.total);
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) { resolve(); return; }
+      let message = "upload " + xhr.status;
+      try {
+        const body = JSON.parse(xhr.responseText || "{}");
+        message = body.message || body.error || message;
+      } catch (e) { /* réponse non JSON */ }
+      reject(new Error(message));
+    };
+    xhr.onerror = () => reject(new Error("network"));
+    xhr.send(file);
+  });
+  const { data } = sb.storage.from(VIDEO_BUCKET).getPublicUrl(path);
+  return { path, url: data.publicUrl };
+}
+
 
 /* ---------- Quartiers : liste Ouagadougou + quartiers réels ---------- */
 function isOuagaCity(city) { return norm(city) === "ouagadougou"; }
@@ -575,7 +726,7 @@ function dishCardHTML(d, compact) {
     ${pct ? `<span class="promo-badge">-${pct}%</span>` : ""}
     <button class="fav-btn ${isFavDish(d.id) ? "is-fav" : ""}" data-fav-dish="${d.id}"
       aria-pressed="${isFavDish(d.id)}" aria-label="${homeText("Favori", "Favourite")}">${isFavDish(d.id) ? "♥" : "♡"}</button>
-    ${photo}
+    <span class="dish-photo-wrap">${photo}${videoBadgeHTML(d)}</span>
     <div class="dish-body">
       ${pct ? `<span class="dish-flag flash-flag">⚡ ${t("flash")}</span>` : popular ? `<span class="dish-flag popular-flag">★ ${homeText("Populaire", "Popular")}</span>` : ""}
       <div class="dish-name">${esc(d.name)}</div>
@@ -1163,19 +1314,28 @@ function openDish(id) {
   const restRevs = revs.length ? revs : state.reviews.filter((x) => x.restaurant_id === d.restaurant_id);
   const rating = dishRating(d);
   const pct = promoPct(d);
-  // Galerie : photo du plat + photo du restaurant si différente (vraies données seulement)
+  // Galerie : vidéo courte en premier si le plat en a une, puis photo du
+  // plat (couverture de la vidéo) + photo du restaurant si différente.
+  // preload="metadata" seulement : on ne consomme pas les données des
+  // clients tant qu'ils n'appuient pas sur lecture.
   const gallery = [];
   if (d.photo_url) gallery.push(d.photo_url);
   if (r && r.photo_url && r.photo_url !== d.photo_url) gallery.push(r.photo_url);
+  const videoHTML = hasDishVideo(d)
+    ? `<span class="dish-video-wrap"><video class="dish-hero dish-video" src="${esc(d.video_url)}"
+        ${d.photo_url ? `poster="${esc(d.photo_url)}"` : ""} controls muted loop playsinline
+        preload="metadata" aria-label="${fr ? "Vidéo du plat" : "Dish video"}"></video>
+        ${videoBadgeHTML(d)}</span>`
+    : "";
   // Variantes / suppléments seulement si présents dans les données
   const variants = Array.isArray(d.variants) ? d.variants : [];
   const extras = Array.isArray(d.supplements) ? d.supplements
     : Array.isArray(d.extras) ? d.extras : Array.isArray(d.options) ? d.options : [];
   $("#dishSheet").innerHTML = `
     <button class="sheet-close" data-close aria-label="×">×</button>
-    <div class="dish-gallery">${gallery.length
+    <div class="dish-gallery">${videoHTML}${gallery.length
       ? gallery.map((src) => `<img class="dish-hero" src="${esc(src)}" alt="${esc(d.name)}">`).join("")
-      : `<div class="dish-hero">${CATEGORY_ICONS[d.category] || "🍛"}</div>`}</div>
+      : videoHTML ? "" : `<div class="dish-hero">${CATEGORY_ICONS[d.category] || "🍛"}</div>`}</div>
     <p style="margin-top:12px"><span class="price" style="font-size:19px">${fcfa(d.price)}</span>${
       pct ? `<span class="old-price">${fcfa(d.old_price)}</span> <span class="promo-badge" style="position:static">-${pct}%</span>` : ""}</p>
     <h2>${esc(d.name)}</h2>
@@ -1226,8 +1386,10 @@ function openDish(id) {
     if (note) parts.push(note);
     return parts.join(" · ");
   };
-  $("#dishAdd").onclick = () => { addToCart(d.id, qty, collectNote()); $("#dishModal").hidden = true; };
+  const pauseVideo = () => $$("#dishSheet video").forEach((v) => { try { v.pause(); } catch (e) {} });
+  $("#dishAdd").onclick = () => { pauseVideo(); addToCart(d.id, qty, collectNote()); $("#dishModal").hidden = true; };
   $("#dishOrder").onclick = () => {
+    pauseVideo();
     addToCart(d.id, qty, collectNote());
     $("#dishModal").hidden = true;
     showView("cart");
@@ -1324,7 +1486,7 @@ function cartRecoCardHTML(d) {
   return `<article class="cart-reco-card" data-dish="${d.id}" role="button" tabindex="0"
       aria-label="${esc(d.name)}">
     ${pct ? `<span class="promo-badge">-${pct} %</span>` : ""}
-    ${photo}
+    <span class="dish-photo-wrap">${photo}${videoBadgeHTML(d)}</span>
     <div class="cart-reco-body">
       <div class="cart-reco-name">${esc(d.name)}</div>
       <div class="cart-reco-foot">
@@ -2716,12 +2878,14 @@ const ASSISTANT_QUESTIONS = {
        "Comment commander ?", "Comment créer mon restaurant ?",
        "C'est gratuit jusqu'à quand ?", "Comment scanner le QR code ?",
        "Livraison ou retrait ?", "Les coupons, ça marche ?",
-       "Quels quartiers à Ouagadougou ?"],
+       "Quels quartiers à Ouagadougou ?",
+       "Comment ajouter une vidéo à mon plat ?"],
   en: ["Which dishes are on offer?", "Which restaurants are open?",
        "How do I order?", "How do I create my restaurant?",
        "Free until when?", "How do I scan the QR code?",
        "Delivery or pickup?", "Do coupons work?",
-       "Which neighbourhoods in Ouagadougou?"]
+       "Which neighbourhoods in Ouagadougou?",
+       "How do I add a video to my dish?"]
 };
 function assistantDishLine(d) {
   const r = restaurantById(d.restaurant_id);
@@ -2772,6 +2936,11 @@ async function askAssistant(question) {
       !has("plat", "dish", "poulet", "riz", "poisson", "burger", "pizza")) {
     return { text: L(`Pour les restaurants, l'offre Essentiel est gratuite jusqu'au ${FREE_UNTIL} : menu numérique, QR code et 20 plats. Après : Essentiel 2 000, Choice 4 000 et Premium 7 000 FCFA/mois. Petit budget, petit accès ; gros budget, gros accès. Pour les clients, commander est sans compte et tu paies directement le restaurant.`,
                      `For restaurants, the Essentiel plan is free until March 31, 2027: digital menu, QR code and 20 dishes. After that: Essentiel 2,000, Choice 4,000 and Premium 7,000 FCFA/month. Small budget, small access; big budget, big access. For customers, ordering needs no account and you pay the restaurant directly.`),
+             buttons: [createBtn] };
+  }
+  if (has("video", "film", "filmer")) {
+    return { text: L("Oui, un plat peut avoir une courte vidéo. Dans ton compte restaurant, « Mes plats publiés » → « Ajouter un plat » ou « Modifier » : mets d'abord la photo du plat, elle est obligatoire comme couverture, puis appuie sur « Ajouter une vidéo courte ». La vidéo doit durer 30 secondes maximum et peser 8 Mo maximum, sinon elle est refusée, pour protéger l'espace. Filme un petit moment du plat, par exemple quand il fume. Les clients verront un badge ▶ Vidéo sur le plat et pourront la regarder dans la fiche du plat. Pendant la période gratuite, tous les restaurants peuvent essayer.",
+                     "Yes, a dish can have a short video. In your restaurant account, “My published dishes” → “Add a dish” or “Edit”: first add the dish photo, it is required as the cover, then tap “Add a short video”. The video must be 30 seconds maximum and 8 MB maximum, otherwise it is refused, to protect storage. Film a short moment of the dish, for example while it is steaming. Customers will see a ▶ Video badge on the dish and can watch it in the dish page. During the free period, every restaurant can try it."),
              buttons: [createBtn] };
   }
   if (has("creer mon restaurant", "creer un restaurant", "create my restaurant", "create a restaurant",
@@ -3180,7 +3349,8 @@ async function renderRestaurant() {
       ${dishes.length ? dishes.map((d) => `<div class="cart-line">
           ${d.photo_url ? `<img src="${esc(d.photo_url)}" alt="" style="width:52px;height:52px;border-radius:12px;object-fit:cover">`
                         : `<span style="font-size:32px">🍛</span>`}
-          <div style="flex:1"><strong>${esc(d.name)}</strong><br>
+          <div style="flex:1"><strong>${esc(d.name)}</strong>${hasDishVideo(d)
+              ? ` <span class="video-badge video-badge-inline">▶ ${fr ? "Vidéo" : "Video"}</span>` : ""}<br>
             <span class="price">${fcfa(d.price)}</span>
             <span class="muted small">${d.is_published ? (fr ? "Publié" : "Published") : (fr ? "Masqué" : "Hidden")}</span></div>
           <div class="row-gap" style="margin:0">
@@ -3367,7 +3537,9 @@ function bindRestaurant(r, fr) {
   $$("#restaurantContent [data-delete-dish]").forEach((b) =>
     b.onclick = async () => {
       if (!confirm(fr ? "Supprimer ce plat ?" : "Delete this dish?")) return;
-      await sb.from("dishes").delete().eq("id", b.dataset.deleteDish);
+      const target = (state.myDishes || []).find((x) => x.id === b.dataset.deleteDish);
+      const { error } = await sb.from("dishes").delete().eq("id", b.dataset.deleteDish);
+      if (!error && target) await deleteDishVideoFile(target.video_url);
       await loadData(); await refreshSession(); renderRestaurant();
     });
   $("#soundToggle").onchange = (e) => {
@@ -3467,13 +3639,37 @@ function openDishForm(dish, fr) {
              : "Essentiel limit reached: 20 dishes. Choice gives unlimited dishes.");
     return;
   }
+  /* Vidéo courte : pendant la période gratuite, tous les restaurants
+     peuvent l'essayer, sans verrouillage par offre. */
+  let selectedVideo = null;        // { file, duration }
+  let selectedVideoURL = "";
+  let removeExistingVideo = false;
+  const existingVideoUrl = dish && dish.video_url ? dish.video_url : "";
   $("#formSheet").innerHTML = `
     <button class="sheet-close" data-close aria-label="×">×</button>
     <h2>${dish ? (fr ? "Modifier le plat" : "Edit dish") : (fr ? "Ajouter un plat" : "Add a dish")}</h2>
     <form id="dishForm">
-      <label>${fr ? "Photo du plat" : "Dish photo"}
+      <label>${fr ? "Photo du plat *" : "Dish photo *"}
         <input type="file" name="photo" accept="image/*"></label>
+      <p class="muted small" style="margin:-4px 0 8px">${fr
+        ? "La photo est obligatoire : c'est la couverture du plat, et de sa vidéo."
+        : "The photo is required: it is the cover of the dish, and of its video."}</p>
       ${dish && dish.photo_url ? `<img src="${esc(dish.photo_url)}" alt="" style="width:100%;border-radius:14px;aspect-ratio:16/9;object-fit:cover">` : ""}
+      <div class="dish-video-field">
+        <button type="button" class="btn full" id="videoPickBtn">▶ ${fr
+          ? "Ajouter une vidéo courte (30 secondes maximum)"
+          : "Add a short video (30 seconds maximum)"}</button>
+        <input type="file" id="videoInput" hidden
+          accept="video/mp4,video/webm,video/quicktime,video/*,.mov,.m4v,.3gp">
+        <p class="muted small">${fr
+          ? "Optionnel. 30 secondes et 8 Mo maximum, pour protéger l'espace. Filme un petit moment du plat, par exemple quand il fume."
+          : "Optional. 30 seconds and 8 MB maximum, to protect storage. Film a short moment of the dish, for example while it is steaming."}</p>
+        <div id="videoPreview"></div>
+        <div class="video-progress" id="videoProgress" hidden>
+          <div class="video-progress-track"><i id="videoProgressBar"></i></div>
+          <span class="muted small" id="videoProgressText"></span>
+        </div>
+      </div>
       <label>${fr ? "Nom du plat" : "Dish name"} *
         <input name="name" required value="${esc(dish ? dish.name : "")}"></label>
       <label>${fr ? "Prix (FCFA)" : "Price (FCFA)"} *
@@ -3487,6 +3683,74 @@ function openDishForm(dish, fr) {
       <button class="btn primary full" type="submit">${fr ? "Publier" : "Publish"}</button>
     </form>`;
   $("#formModal").hidden = false;
+
+  const renderVideoPreview = () => {
+    const box = $("#videoPreview");
+    const pickBtn = $("#videoPickBtn");
+    if (!box) return;
+    if (selectedVideo) {
+      pickBtn.textContent = "▶ " + (fr ? "Remplacer la vidéo" : "Replace the video");
+      box.innerHTML = `
+        <video class="dish-video-preview" src="${selectedVideoURL}" controls muted loop
+          playsinline preload="metadata"
+          ${dish && dish.photo_url ? `poster="${esc(dish.photo_url)}"` : ""}></video>
+        <p class="small">▶ ${fr ? "Vidéo prête" : "Video ready"} ·
+          ${formatVideoDuration(selectedVideo.duration)} ·
+          ${formatVideoBytes(selectedVideo.file.size)}</p>
+        <button type="button" class="btn small-btn danger" id="videoRemoveBtn">${fr
+          ? "Retirer la vidéo" : "Remove the video"}</button>`;
+    } else if (existingVideoUrl && !removeExistingVideo) {
+      pickBtn.textContent = "▶ " + (fr
+        ? "Remplacer la vidéo (30 secondes maximum)"
+        : "Replace the video (30 seconds maximum)");
+      box.innerHTML = `
+        <video class="dish-video-preview" src="${esc(existingVideoUrl)}" controls muted loop
+          playsinline preload="metadata"
+          ${dish && dish.photo_url ? `poster="${esc(dish.photo_url)}"` : ""}></video>
+        <p class="small">▶ ${fr ? "Vidéo actuelle du plat" : "Current dish video"}</p>
+        <button type="button" class="btn small-btn danger" id="videoRemoveBtn">${fr
+          ? "Retirer la vidéo" : "Remove the video"}</button>`;
+    } else {
+      pickBtn.textContent = "▶ " + (fr
+        ? "Ajouter une vidéo courte (30 secondes maximum)"
+        : "Add a short video (30 seconds maximum)");
+      box.innerHTML = removeExistingVideo
+        ? `<p class="muted small">${fr
+            ? "La vidéo sera retirée quand tu publieras."
+            : "The video will be removed when you publish."}</p>`
+        : "";
+    }
+    const removeBtn = $("#videoRemoveBtn");
+    if (removeBtn) removeBtn.onclick = () => {
+      if (selectedVideo) {
+        selectedVideo = null;
+        if (selectedVideoURL) URL.revokeObjectURL(selectedVideoURL);
+        selectedVideoURL = "";
+        $("#videoInput").value = "";
+      } else {
+        removeExistingVideo = true;
+      }
+      renderVideoPreview();
+    };
+  };
+  renderVideoPreview();
+  $("#videoPickBtn").onclick = () => $("#videoInput").click();
+  $("#videoInput").onchange = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    const check = await validateDishVideo(file, fr);
+    if (!check.ok) { toast(check.message); return; }
+    if (selectedVideoURL) URL.revokeObjectURL(selectedVideoURL);
+    selectedVideo = { file, duration: check.duration };
+    selectedVideoURL = URL.createObjectURL(file);
+    removeExistingVideo = false;
+    renderVideoPreview();
+    toast(fr
+      ? `Vidéo acceptée : ${formatVideoDuration(check.duration)}, ${formatVideoBytes(file.size)}.`
+      : `Video accepted: ${formatVideoDuration(check.duration)}, ${formatVideoBytes(file.size)}.`);
+  };
+
   $("#dishForm").onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -3496,21 +3760,99 @@ function openDishForm(dish, fr) {
       toast(fr ? "L'ancien prix doit être plus grand que le prix." : "The old price must be higher than the price.");
       return;
     }
-    const btn = e.target.querySelector("button[type=submit]"); btn.disabled = true;
     let photoUrl = dish ? dish.photo_url : null;
     const file = f.get("photo");
-    if (file && file.size) photoUrl = await fileToDataURL(file, 900);
+    if (!photoUrl && !(file && file.size)) {
+      toast(fr
+        ? "Ajoute la photo du plat : elle est obligatoire, c'est la couverture du plat et de sa vidéo."
+        : "Add the dish photo: it is required, it is the cover of the dish and its video.");
+      return;
+    }
+    const btn = e.target.querySelector("button[type=submit]"); btn.disabled = true;
+    const progressBox = $("#videoProgress");
+    const progressBar = $("#videoProgressBar");
+    const progressText = $("#videoProgressText");
+    const setProgress = (ratio, label) => {
+      if (!progressBox) return;
+      progressBox.hidden = false;
+      if (progressBar) progressBar.style.width = Math.round(ratio * 100) + "%";
+      if (progressText) progressText.textContent = label;
+    };
+    try {
+      if (file && file.size) photoUrl = await fileToDataURL(file, 900);
+    } catch (err) {
+      btn.disabled = false;
+      toast(fr ? "Cette photo n'a pas pu être lue. Essaie une autre photo."
+               : "This photo could not be read. Try another photo.");
+      return;
+    }
+
+    /* Vidéo : envoi vers Storage d'abord. Si le SQL vidéo n'est pas
+       encore exécuté, on publie le plat avec sa photo, sans casser. */
+    let uploaded = null;
+    let videoComingSoon = false;
+    if (selectedVideo) {
+      setProgress(0, fr ? "Envoi de la vidéo… 0 %" : "Sending the video… 0%");
+      try {
+        uploaded = await uploadDishVideo(selectedVideo.file, r.id, (ratio) => {
+          setProgress(ratio, fr
+            ? `Envoi de la vidéo… ${Math.round(ratio * 100)} %`
+            : `Sending the video… ${Math.round(ratio * 100)}%`);
+        });
+        setProgress(1, fr ? "Vidéo envoyée, publication du plat…" : "Video sent, publishing the dish…");
+      } catch (err) {
+        if (isVideoSetupError(err)) {
+          videoComingSoon = true;
+          if (progressBox) progressBox.hidden = true;
+        } else {
+          btn.disabled = false;
+          if (progressBox) progressBox.hidden = true;
+          toast(fr
+            ? "La vidéo n'a pas pu être envoyée. Vérifie ta connexion et réessaie, ou retire la vidéo pour publier avec la photo seulement."
+            : "The video could not be sent. Check your connection and try again, or remove the video to publish with the photo only.");
+          return;
+        }
+      }
+    }
+
     const payload = {
       restaurant_id: r.id, name: f.get("name"), price, old_price: oldPrice,
       category: f.get("category"), description: f.get("description") || null,
       photo_url: photoUrl, is_published: true
     };
-    const { error } = dish
-      ? await sb.from("dishes").update(payload).eq("id", dish.id)
-      : await sb.from("dishes").insert(payload);
-    if (error) { btn.disabled = false; toast(error.message); return; }
+    const wantsVideoChange = Boolean(uploaded || removeExistingVideo);
+    if (uploaded) payload.video_url = uploaded.url;
+    else if (removeExistingVideo) payload.video_url = null;
+
+    const saveDish = (body) => dish
+      ? sb.from("dishes").update(body).eq("id", dish.id)
+      : sb.from("dishes").insert(body);
+    let { error } = await saveDish(payload);
+    if (error && wantsVideoChange && isVideoSetupError(error)) {
+      /* Colonne video_url absente : le plat part quand même, avec photo. */
+      videoComingSoon = true;
+      const retry = { ...payload };
+      delete retry.video_url;
+      ({ error } = await saveDish(retry));
+      if (!error && uploaded) await deleteDishVideoFile(uploaded.url);
+    }
+    if (error) {
+      if (uploaded) await deleteDishVideoFile(uploaded.url);
+      btn.disabled = false;
+      if (progressBox) progressBox.hidden = true;
+      toast(error.message);
+      return;
+    }
+    /* Ancien fichier supprimé seulement après publication réussie. */
+    if (existingVideoUrl && (uploaded || removeExistingVideo) && !videoComingSoon) {
+      await deleteDishVideoFile(existingVideoUrl);
+    }
+    if (selectedVideoURL) URL.revokeObjectURL(selectedVideoURL);
     $("#formModal").hidden = true;
-    toast(fr ? "Plat publié" : "Dish published");
+    toast(videoComingSoon
+      ? (fr ? "Plat publié avec sa photo. La vidéo arrive, réessaie bientôt."
+            : "Dish published with its photo. Video is coming, try again soon.")
+      : (fr ? "Plat publié" : "Dish published"));
     await loadData(); await refreshSession(); renderRestaurant();
   };
 }
@@ -3810,7 +4152,8 @@ async function renderAdmin(force) {
         <div class="adm-dish-row">
           ${d.photo_url ? `<img src="${esc(d.photo_url)}" alt="">`
             : `<span class="adm-dish-ph">${CATEGORY_ICONS[d.category] || "🍛"}</span>`}
-          <span class="adm-row-main"><strong>${esc(d.name)}</strong>
+          <span class="adm-row-main"><strong>${esc(d.name)}</strong>${hasDishVideo(d)
+              ? ` <span class="video-badge video-badge-inline">▶ ${L("Vidéo", "Video")}</span>` : ""}
             <small>${esc(restName(d.restaurant_id))} · ${esc(d.category || "")} · ${fcfa(d.price)}</small>
             <small class="${d.is_published ? "adm-on" : "adm-off"}">${d.is_published
               ? L("Publié", "Published") : L("Masqué", "Hidden")}</small></span>
@@ -3972,6 +4315,7 @@ async function renderAdmin(force) {
               "Deletion refused by the database (admin rights)."));
       return;
     }
+    await deleteDishVideoFile(d.video_url);
     toast(L("Plat supprimé", "Dish deleted"));
     await loadData(); await renderAdmin(true);
   });
@@ -4443,7 +4787,13 @@ function init() {
 
   document.addEventListener("click", (e) => {
     const close = e.target.closest("[data-close]");
-    if (close) close.closest(".modal").hidden = true;
+    if (close) {
+      const modal = close.closest(".modal");
+      if (modal) {
+        $$("video", modal).forEach((v) => { try { v.pause(); } catch (err) {} });
+        modal.hidden = true;
+      }
+    }
     const legal = e.target.closest("[data-legal]");
     if (legal) openLegal(legal.dataset.legal);
     const homeTab = e.target.closest("[data-home-tab]");
