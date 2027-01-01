@@ -18,33 +18,44 @@
 
 <header id="topbar">
   <div class="brand-row">
-    <div class="brand" id="brandHome" role="button" tabindex="0"></div>
+    <div class="brand" id="brandHome" role="button" tabindex="0" aria-label="Zangora"></div>
     <div class="brand-actions">
       <button class="icon-btn" id="langBtn" title="Français / English">🌐 <span id="langLabel">FR</span></button>
       <button class="icon-btn" id="helpBtn" title="Aide">?</button>
     </div>
   </div>
+  <div class="rotating-line" aria-live="off"><span id="rotatingText">Tous les goûts, les meilleurs prix.</span></div>
   <div class="search-row">
     <div class="search-box">
-      <span aria-hidden="true">🔍</span>
-      <input id="searchInput" type="search" autocomplete="off">
+      <button class="search-camera" id="searchCamera" aria-label="Scanner un QR code" title="Scanner">📷</button>
+      <input id="searchInput" type="search" autocomplete="off" aria-label="Recherche">
       <button id="clearSearch" class="clear-btn" hidden aria-label="Effacer">×</button>
+      <button class="search-promo" id="searchPromo" type="button">⚡ Promo</button>
+      <button class="search-go" id="searchGo" type="button" aria-label="Chercher">⌕</button>
     </div>
+    <button class="top-icon" id="topBell" aria-label="Notifications">🔔</button>
+    <button class="top-icon" id="topCart" aria-label="Panier">🛒<em id="homeCartBadge" class="badge" hidden>0</em></button>
     <div id="searchSuggest" class="search-suggest" hidden></div>
   </div>
   <div class="context-row">
-    <label class="context-field">
-      <span data-i18n="city">Ville</span>
-      <select id="citySelect">
-        <option value="">Toutes</option>
+    <label class="context-field location-field">
+      <span aria-hidden="true">📍</span>
+      <select id="citySelect" aria-label="Ville">
+        <option value="">Toutes les villes</option>
         <option>Ouagadougou</option><option>Abidjan</option><option>Lomé</option>
         <option>Bobo-Dioulasso</option><option>Bouaké</option><option>Kara</option>
       </select>
     </label>
-    <div class="mode-toggle" role="tablist">
+    <label class="context-field location-field">
+      <select id="quartierSelect" aria-label="Quartier">
+        <option value="">Tous les quartiers</option>
+      </select>
+    </label>
+    <div class="mode-toggle" role="tablist" aria-label="Retrait ou livraison">
       <button id="modePickup" class="mode-btn active" data-i18n="pickup">Retrait</button>
       <button id="modeDelivery" class="mode-btn" data-i18n="delivery">Livraison</button>
     </div>
+    <button class="position-btn" id="positionBtn" aria-label="Ma position" title="Ma position">◎</button>
   </div>
 </header>
 
@@ -54,64 +65,86 @@
 
 <main id="app">
   <!-- ACCUEIL -->
-  <section id="view-home" class="view">
-    <div class="hero">
-      <div>
-        <h1 data-i18n="heroTitle">Commande tes plats préférés</h1>
-        <p data-i18n="heroSub">Scanne le QR code du restaurant, vois le menu, commande sans application.</p>
-        <p class="hero-free" data-i18n="heroFree">Restaurants : gratuit jusqu'au 31 mars 2027</p>
-      </div>
-      <div class="hero-bell" id="heroBell"></div>
+  <section id="view-home" class="view home-view">
+    <nav class="home-tabs" id="homeTabs" aria-label="Sections de l'accueil"></nav>
+
+    <div class="trust-banner reveal">
+      <span class="trust-shield" aria-hidden="true">🛡️</span>
+      <span><strong id="trustTitle">Paiement à la livraison</strong><small id="trustSub">Commande en toute confiance, sans compte</small></span>
+      <span class="trust-check" aria-hidden="true">✓</span>
     </div>
 
-    <div id="restaurantCta"></div>
+    <section class="banner-carousel reveal" id="bannerCarousel" aria-label="Offres Zangora">
+      <div class="banner-track" id="bannerTrack"></div>
+      <div class="banner-dots" id="bannerDots" aria-hidden="true"></div>
+    </section>
 
-    <nav class="quick-row" id="quickRow" aria-label="Raccourcis"></nav>
+    <section class="grouped-offers reveal" id="groupedSection">
+      <div class="section-head compact-head">
+        <h2>🎁 <span id="groupedTitle">Offres groupées</span></h2>
+        <span class="soon-badge" data-i18n="soon">Bientôt</span>
+      </div>
+      <div id="groupedContent"></div>
+    </section>
 
-    <nav class="cat-row" id="catRow" aria-label="Catégories"></nav>
+    <section class="categories-section reveal" id="categoriesSection">
+      <div class="section-head compact-head"><h2 id="categoriesTitle">Catégories</h2></div>
+      <nav class="cat-grid" id="catRow" aria-label="Catégories"></nav>
+    </section>
 
-    <section id="flashSection" hidden>
+    <section id="flashSection" class="home-section reveal">
       <div class="section-head flash-head">
-        <h2>⚡ <span data-i18n="flash">Offres flash</span></h2>
-        <span class="countdown" id="flashCountdown"></span>
+        <h2>⚡ <span id="flashTitle">Offres flash</span> <span class="flash-end" id="flashEnd">— Fin du service</span></h2>
+        <span class="countdown" id="flashCountdown" aria-label="Temps restant"></span>
+        <button class="link-btn" data-home-scroll="recommendations" data-home-filter="promo">Voir tout</button>
       </div>
       <div id="flashRow" class="flash-row"></div>
+      <div id="flashEmpty"></div>
     </section>
 
-    <section id="featuredSection" hidden>
-      <div class="section-head"><h2>⭐ <span data-i18n="featured">Restaurants à la une</span></h2></div>
+    <section id="featuredSection" class="home-section reveal">
+      <div class="section-head">
+        <h2>⭐ <span data-i18n="featured">Restaurants à la une</span></h2>
+        <button class="link-btn" data-home-scroll="restaurants">Voir tout</button>
+      </div>
       <div id="featuredRow" class="featured-row"></div>
+      <div id="featuredEmpty"></div>
     </section>
 
-    <div class="section-head">
-      <h2 data-i18n="restaurants">Restaurants</h2>
-      <button class="link-btn" id="refreshBtn" data-i18n="refresh">Actualiser</button>
-    </div>
-    <div id="restaurantGrid" class="restaurant-grid"></div>
-    <div id="restaurantEmpty" class="empty" hidden></div>
-
-    <div class="section-head"><h2 data-i18n="dishes">Plats</h2></div>
-    <div class="sort-bar" id="sortBar"></div>
-    <div id="dishGrid" class="dish-grid"></div>
-    <div id="dishEmpty" class="empty" hidden></div>
-
-    <div class="coupon-card">
-      <div>
-        <strong data-i18n="coupons">Coupons et bonus</strong>
-        <p data-i18n="couponsSoon">Les coupons arrivent bientôt sur Zangora.</p>
+    <section id="recommendationsSection" class="home-section reveal">
+      <div class="section-head recommendations-head">
+        <h2 id="recommendationsTitle">Vous aimerez aussi</h2>
+        <button class="filter-open-btn" id="filterToggle" aria-expanded="false">⚙ Filtres</button>
       </div>
-      <span class="soon-badge" data-i18n="soon">Bientôt</span>
-    </div>
-
-    <footer class="footer">
-      <div class="footer-brand" id="footerBrand"></div>
-      <p data-i18n="slogan">Tous les goûts, les meilleurs prix.</p>
-      <div class="footer-links">
-        <button data-legal="terms" data-i18n="terms">Conditions d'utilisation</button>
-        <button data-legal="privacy" data-i18n="privacy">Confidentialité</button>
-        <button data-legal="help" data-i18n="help">Aide</button>
+      <div class="recommend-tabs" id="recommendTabs"></div>
+      <div class="filter-panel" id="filterPanel" hidden>
+        <label class="sort-select-label"><span id="sortLabel">Trier par</span>
+          <select id="sortSelect">
+            <option value="default">Pertinence</option>
+            <option value="priceAsc">Prix croissant</option>
+            <option value="priceDesc">Prix décroissant</option>
+            <option value="rating">Meilleures notes</option>
+          </select>
+        </label>
+        <div class="sort-bar" id="sortBar"></div>
       </div>
-    </footer>
+      <div class="recommend-chips" id="recommendChips"></div>
+      <div id="dishGrid" class="dish-grid"></div>
+      <div id="dishEmpty" class="empty home-empty" hidden></div>
+    </section>
+
+    <section id="restaurantsSection" class="home-section reveal">
+      <div class="section-head">
+        <h2 data-i18n="restaurants">Restaurants</h2>
+        <button class="link-btn" id="refreshBtn" data-i18n="refresh">Actualiser</button>
+      </div>
+      <div id="restaurantGrid" class="restaurant-grid"></div>
+      <div id="restaurantEmpty" class="empty home-empty" hidden></div>
+    </section>
+
+    <section class="restaurant-steps reveal" id="restaurantSteps"></section>
+
+    <footer class="footer home-footer" id="homeFooter"></footer>
   </section>
 
   <!-- BOUTIQUE RESTAURANT -->

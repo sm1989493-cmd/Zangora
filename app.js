@@ -20,6 +20,29 @@ const CATEGORIES = ["Tout", "Plats", "Grillades", "Fast-food", "Pizzas",
 const CATEGORY_ICONS = { "Tout": "🍽️", "Plats": "🍛", "Grillades": "🍗", "Fast-food": "🍔",
   "Pizzas": "🍕", "Boissons": "🥤", "Desserts": "🍰", "Petit-déjeuner": "☕",
   "Soupe": "🍲", "Salades": "🥗" };
+/* Catégories de l'accueil : elles retrouvent aussi les anciennes catégories
+   des plats déjà publiés, sans changer le formulaire restaurant. */
+const HOME_CATEGORIES = [
+  ["Tous", "🍽️", "#ffe7e0"], ["Grillades", "🍢", "#fff0e0"],
+  ["Poulet", "🍗", "#fff7db"], ["Riz", "🍚", "#eef2ff"],
+  ["Poisson", "🐟", "#e0f2fe"], ["Burgers", "🍔", "#ffe7e0"],
+  ["Pizza", "🍕", "#fff0e0"], ["Pâtes", "🍝", "#fff7db"],
+  ["Boissons", "🥤", "#e2f5ec"], ["Desserts", "🍰", "#fce7f3"],
+  ["Salades", "🥗", "#e2f5ec"], ["Viandes", "🥩", "#ffe7e0"]
+];
+const HOME_CATEGORY_WORDS = {
+  "Grillades": ["grillade", "grille", "braise", "brochette", "barbecue"],
+  "Poulet": ["poulet", "chicken"],
+  "Riz": ["riz", "rice", "tieb", "jollof"],
+  "Poisson": ["poisson", "fish", "tilapia", "carpe", "thon"],
+  "Burgers": ["burger", "fast-food", "fast food"],
+  "Pizza": ["pizza", "pizzas"],
+  "Pâtes": ["pate", "pates", "spaghetti", "macaroni", "nouille"],
+  "Boissons": ["boisson", "jus", "bissap", "soda", "eau", "cafe", "the"],
+  "Desserts": ["dessert", "gateau", "glace", "fruit"],
+  "Salades": ["salade", "salades"],
+  "Viandes": ["viande", "boeuf", "mouton", "agneau", "porc", "grillade"]
+};
 const COUNTRIES = [
   { name: "Burkina Faso", code: "+226", tz: "Africa/Ouagadougou" },
   { name: "Côte d'Ivoire", code: "+225", tz: "Africa/Abidjan" },
@@ -144,10 +167,11 @@ const I18N = {
 const state = {
   lang: localStorage.getItem("zangora_lang") || "fr",
   mode: "retrait",
-  category: "Tout",
-  sort: "default", onlyPromo: false, onlyOpen: false,
+  category: "Tous",
+  sort: "default", onlyPromo: false, onlyOpen: false, onlyFreeDelivery: false,
+  homeTab: "forYou", recommendTab: "forYou",
   query: "",
-  city: "",
+  city: "", quartier: "",
   restaurants: [],
   dishes: [],
   reviews: [],
@@ -277,100 +301,411 @@ function matchesQuery(text) {
 }
 
 /* ---------- Accueil ---------- */
+function homeText(frText, enText) { return state.lang === "en" ? enText : frText; }
+function dishMatchesHomeCategory(d) {
+  if (state.category === "Tous" || state.category === "Tout") return true;
+  const words = HOME_CATEGORY_WORDS[state.category] || [norm(state.category)];
+  const haystack = norm(`${d.category || ""} ${d.name || ""} ${d.description || ""}`);
+  return words.some((w) => haystack.includes(norm(w)));
+}
+function deliveryLabel(r) {
+  if (!r || !r.delivery_enabled) return "";
+  return r.delivery_fee > 0
+    ? `🛵 ${t("delivery")} ${fcfa(r.delivery_fee)}`
+    : `🛵 ${homeText("Livraison gratuite", "Free delivery")}`;
+}
 function restaurantCardHTML(r, featured) {
   const rating = ratingOf(r.id);
-  return `<button class="restaurant-card" data-shop="${r.id}">
+  const photo = r.photo_url
+    ? `<img class="restaurant-cover" src="${esc(r.photo_url)}" alt="" loading="lazy">`
+    : `<div class="restaurant-cover restaurant-cover-empty" aria-hidden="true">🍽️</div>`;
+  if (featured) {
+    return `<button class="featured-card reveal-card" data-shop="${r.id}">
+      <span class="featured-photo-wrap">${photo}<span class="featured-badge">⭐ ${t("featured")}</span></span>
+      <span class="featured-body">
+        <span class="r-name">${esc(r.name)}</span>
+        <span class="muted small">📍 ${esc(r.quartier || "")}${r.quartier ? ", " : ""}${esc(r.city)}</span>
+        <span>${openBadge(r)}</span>
+        ${rating ? `<span class="small"><span class="star">★ ${rating.avg}</span> (${rating.count} ${homeText("avis", "reviews")})</span>` : ""}
+        ${r.delivery_enabled ? `<span class="muted small">${deliveryLabel(r)}</span>` : ""}
+      </span></button>`;
+  }
+  return `<button class="restaurant-card reveal-card" data-shop="${r.id}">
     ${avatarHTML(r)}
     <span>
-      <span class="r-name">${esc(r.name)}${featured ? `<span class="featured-badge">⭐ ${t("featured")}</span>` : ""}</span><br>
-      <span class="muted small">${esc(r.quartier || "")}${r.quartier ? ", " : ""}${esc(r.city)}</span><br>
+      <span class="r-name">${esc(r.name)}${r.plan === "premium" ? `<span class="featured-badge">⭐ ${t("featured")}</span>` : ""}</span><br>
+      <span class="muted small">📍 ${esc(r.quartier || "")}${r.quartier ? ", " : ""}${esc(r.city)}</span><br>
       ${openBadge(r)}
-      ${rating ? `<br><span class="small">★ ${rating.avg} (${rating.count})</span>` : ""}
-      ${r.delivery_enabled ? `<br><span class="muted small">🛵 ${t("delivery")}${r.delivery_fee ? " · " + fcfa(r.delivery_fee) : ""}</span>` : ""}
+      ${rating ? `<br><span class="small"><span class="star">★ ${rating.avg}</span> (${rating.count})</span>` : ""}
+      ${r.delivery_enabled ? `<br><span class="muted small">${deliveryLabel(r)}</span>` : ""}
     </span></button>`;
+}
+function dishCardHTML(d, compact) {
+  const r = restaurantById(d.restaurant_id);
+  const pct = promoPct(d);
+  const rating = dishRating(d);
+  const popular = Boolean(rating && rating.count >= 3 && Number(rating.avg) >= 4.5);
+  const photo = d.photo_url
+    ? `<img class="dish-photo" src="${esc(d.photo_url)}" alt="${esc(d.name)}" loading="lazy">`
+    : `<div class="dish-photo" aria-hidden="true">${CATEGORY_ICONS[d.category] || "🍛"}</div>`;
+  const stock = Number(d.stock ?? d.stock_quantity ?? d.quantity_available);
+  const sold = Number(d.sold_count ?? d.quantity_sold);
+  const progress = Number.isFinite(stock) && stock > 0 && Number.isFinite(sold) && sold >= 0
+    ? Math.min(100, Math.round((sold / stock) * 100)) : null;
+  return `<div class="dish-card reveal-card${compact ? " dish-card-compact" : ""}" data-dish="${d.id}" role="button" tabindex="0">
+    ${pct ? `<span class="promo-badge">-${pct}%</span>` : ""}
+    ${photo}
+    <div class="dish-body">
+      ${pct ? `<span class="dish-flag flash-flag">⚡ ${t("flash")}</span>` : popular ? `<span class="dish-flag popular-flag">★ ${homeText("Populaire", "Popular")}</span>` : ""}
+      <div class="dish-name">${esc(d.name)}</div>
+      <div class="dish-rest">${esc(r ? r.name : "")}</div>
+      ${rating ? `<div class="dish-meta"><span class="star">★ ${rating.avg}</span> (${rating.count})</div>` : ""}
+      ${r ? `<div class="dish-meta">${openBadge(r)}</div>` : ""}
+      ${r && r.delivery_enabled ? `<div class="dish-meta delivery-meta">${deliveryLabel(r)}</div>` : ""}
+      ${progress !== null ? `<div class="stock-progress" aria-hidden="true"><i style="width:${progress}%"></i></div>` : ""}
+      <div class="dish-foot">
+        <span class="dish-price-wrap"><span class="price">${fcfa(d.price)}</span>${
+          pct ? `<span class="old-price">${fcfa(d.old_price)}</span>` : ""}</span>
+        <button class="plus-btn" data-add="${d.id}" aria-label="${t("add")} ${esc(d.name)}">+</button>
+      </div>
+    </div></div>`;
+}
+function homeEmptyHTML(icon, title, sub, button) {
+  return `<div class="home-empty-card">
+    <span class="home-empty-art" aria-hidden="true">${icon}</span>
+    <span class="home-empty-copy"><strong>${title}</strong><small>${sub}</small></span>
+    ${button || ""}</div>`;
+}
+function restaurantCtaButton(label) {
+  if (state.myRestaurant) return "";
+  return `<button class="btn primary small-btn" data-action="restaurant-cta">${label || t("restaurantCta")}</button>`;
+}
+let homeStaticSignature = "";
+function renderHomeStatic() {
+  const signature = `${state.lang}|${state.myRestaurant ? state.myRestaurant.id : ""}`;
+  if (signature === homeStaticSignature && $("#bannerTrack").children.length) return;
+  homeStaticSignature = signature;
+  const fr = state.lang !== "en";
+  const trustTitle = $("#trustTitle"), trustSub = $("#trustSub");
+  if (trustTitle) trustTitle.textContent = homeText("Paiement à la livraison", "Pay on delivery");
+  if (trustSub) trustSub.textContent = homeText(
+    "Commande en toute confiance, sans compte", "Order with confidence, no account needed");
+  const groupedTitle = $("#groupedTitle");
+  if (groupedTitle) groupedTitle.textContent = homeText("Offres groupées", "Bundle offers");
+  const categoriesTitle = $("#categoriesTitle");
+  if (categoriesTitle) categoriesTitle.textContent = homeText("Catégories", "Categories");
+  const flashTitle = $("#flashTitle"), flashEnd = $("#flashEnd");
+  if (flashTitle) flashTitle.textContent = t("flash");
+  if (flashEnd) flashEnd.textContent = homeText("— Fin du service", "— End of service");
+  const recommendationsTitle = $("#recommendationsTitle");
+  if (recommendationsTitle) recommendationsTitle.textContent = homeText("Vous aimerez aussi", "You may also like");
+  const filterToggle = $("#filterToggle");
+  if (filterToggle) filterToggle.textContent = `⚙ ${homeText("Filtres", "Filters")}`;
+  const sortLabel = $("#sortLabel");
+  if (sortLabel) sortLabel.textContent = homeText("Trier par", "Sort by");
+  const sortSelect = $("#sortSelect");
+  if (sortSelect) {
+    const labels = fr
+      ? ["Pertinence", "Prix croissant", "Prix décroissant", "Meilleures notes"]
+      : ["Relevance", "Price: low to high", "Price: high to low", "Top rated"];
+    Array.from(sortSelect.options).forEach((o, i) => { o.textContent = labels[i]; });
+    sortSelect.value = state.sort;
+  }
+  const citySelect = $("#citySelect");
+  if (citySelect && citySelect.options[0])
+    citySelect.options[0].textContent = homeText("Toutes les villes", "All cities");
+
+  const track = $("#bannerTrack");
+  if (track) {
+    const slides = fr ? [
+      { cls: "banner-one", icon: "🍗", kicker: "Exclusivité % nouveau client",
+        title: "Tous les goûts, les meilleurs prix.",
+        sub: "Restaurants : menu, QR code et plats gratuits jusqu'au 31 mars 2027",
+        actions: `<button class="banner-btn light" data-home-scroll="recommendations">Voir les offres</button>
+                  ${state.myRestaurant ? "" : `<button class="banner-btn outline" data-action="restaurant-cta">Je suis un restaurant</button>`}` },
+      { cls: "banner-two", icon: "⚡", kicker: "Offres flash du jour",
+        title: "Grandes baisses sur les plats du jour",
+        sub: "Les prix barrés sont décidés par chaque restaurant.",
+        actions: `<button class="banner-btn light" data-home-scroll="flash">Voir les offres flash</button>` },
+      { cls: "banner-three", icon: "🛵", kicker: "Retrait ou livraison",
+        title: "Commande en ligne, paie au restaurant",
+        sub: "Sans compte et sans application à installer.",
+        actions: `<button class="banner-btn light" data-home-scroll="restaurants">Découvrir les restaurants</button>` }
+    ] : [
+      { cls: "banner-one", icon: "🍗", kicker: "New customer exclusive %",
+        title: "All tastes, the best prices.",
+        sub: "Restaurants: menu, QR code and dishes free until March 31, 2027",
+        actions: `<button class="banner-btn light" data-home-scroll="recommendations">See offers</button>
+                  ${state.myRestaurant ? "" : `<button class="banner-btn outline" data-action="restaurant-cta">I run a restaurant</button>`}` },
+      { cls: "banner-two", icon: "⚡", kicker: "Today's flash deals",
+        title: "Big price drops on today's dishes",
+        sub: "Crossed-out prices are set by each restaurant.",
+        actions: `<button class="banner-btn light" data-home-scroll="flash">See flash deals</button>` },
+      { cls: "banner-three", icon: "🛵", kicker: "Pickup or delivery",
+        title: "Order online, pay the restaurant",
+        sub: "No account and no app to install.",
+        actions: `<button class="banner-btn light" data-home-scroll="restaurants">Discover restaurants</button>` }
+    ];
+    track.innerHTML = slides.map((slide) => `
+      <article class="home-banner ${slide.cls}">
+        <span class="banner-pattern" aria-hidden="true"></span>
+        <span class="banner-icon" aria-hidden="true">${slide.icon}</span>
+        <span class="banner-copy"><small>${slide.kicker}</small><strong>${slide.title}</strong><span>${slide.sub}</span></span>
+        <span class="banner-actions">${slide.actions}</span>
+      </article>`).join("");
+    $("#bannerDots").innerHTML = slides.map((_, i) =>
+      `<i class="${i === 0 ? "active" : ""}"></i>`).join("");
+    setupBannerCarousel();
+  }
+
+  const steps = $("#restaurantSteps");
+  if (steps) {
+    steps.innerHTML = fr ? `
+      <div class="steps-head"><span aria-hidden="true">🏪</span><div>
+        <h2>Tu as un restaurant ?</h2><p>Gratuit jusqu'au 31 mars 2027</p></div></div>
+      <div class="steps-grid">
+        <article><b>1</b><span>📝</span><strong>Crée ton restaurant gratuitement</strong></article>
+        <article><b>2</b><span>🍛</span><strong>Publie tes plats dans « Mes plats publiés »</strong></article>
+        <article><b>3</b><span>▣</span><strong>Affiche ton QR code et reçois tes clients</strong></article>
+      </div>
+      ${state.myRestaurant
+        ? `<button class="btn primary full" data-nav-go="restaurant">Ouvrir mon restaurant</button>`
+        : `<button class="btn primary full" data-action="restaurant-cta">Créer mon restaurant gratuitement</button>`}`
+    : `
+      <div class="steps-head"><span aria-hidden="true">🏪</span><div>
+        <h2>Do you run a restaurant?</h2><p>Free until March 31, 2027</p></div></div>
+      <div class="steps-grid">
+        <article><b>1</b><span>📝</span><strong>Create your restaurant for free</strong></article>
+        <article><b>2</b><span>🍛</span><strong>Publish dishes in “My published dishes”</strong></article>
+        <article><b>3</b><span>▣</span><strong>Display your QR code and welcome customers</strong></article>
+      </div>
+      ${state.myRestaurant
+        ? `<button class="btn primary full" data-nav-go="restaurant">Open my restaurant</button>`
+        : `<button class="btn primary full" data-action="restaurant-cta">Create my restaurant for free</button>`}`;
+  }
+
+  const footer = $("#homeFooter");
+  if (footer) {
+    footer.innerHTML = `
+      <div class="footer-main">
+        <div class="footer-brand-block"><div class="footer-brand" id="footerBrand">${logoSVG(42)}</div>
+          <strong>Zang<span>ora</span></strong><p>${t("slogan")}</p></div>
+        <div><h3>${homeText("Pays", "Countries")}</h3><p>Burkina Faso</p><p>Côte d'Ivoire</p><p>Togo</p></div>
+        <div><h3>${homeText("Pour les restaurants", "For restaurants")}</h3>
+          ${state.myRestaurant ? `<button data-nav-go="restaurant">${homeText("Mon restaurant", "My restaurant")}</button>`
+            : `<button data-action="restaurant-cta">${homeText("Créer mon restaurant", "Create my restaurant")}</button>`}
+          <button data-home-scroll="steps">${homeText("Comment ça marche", "How it works")}</button></div>
+        <div><h3>${homeText("Pour les clients", "For customers")}</h3>
+          <button data-nav-go="scan">${t("scan")}</button>
+          <button data-nav-go="orders">${t("myOrders")}</button>
+          <button data-nav-go="cart">${t("cart")}</button></div>
+        <div><h3>${homeText("Aide et informations", "Help and information")}</h3>
+          <button data-legal="help">${t("help")}</button>
+          <button data-legal="terms">${t("terms")}</button>
+          <button data-legal="privacy">${t("privacy")}</button></div>
+      </div>
+      <div class="footer-bottom">
+        <button class="footer-lang" data-home-lang>🌐 ${homeText("Langue", "Language")} : ${state.lang.toUpperCase()}</button>
+        <span>© 2027 Zangora</span>
+      </div>`;
+  }
+}
+let bannerTimer = null, bannerResumeTimer = null, bannerIndex = 0;
+function setupBannerCarousel() {
+  const track = $("#bannerTrack");
+  if (!track) return;
+  clearInterval(bannerTimer); clearTimeout(bannerResumeTimer);
+  bannerIndex = 0;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const go = (index, smooth) => {
+    const slides = $$(".home-banner", track);
+    if (!slides.length) return;
+    bannerIndex = (index + slides.length) % slides.length;
+    track.scrollTo({ left: slides[bannerIndex].offsetLeft - track.offsetLeft, behavior: smooth && !reduced ? "smooth" : "auto" });
+    $$("#bannerDots i").forEach((dot, i) => dot.classList.toggle("active", i === bannerIndex));
+  };
+  const start = () => {
+    clearInterval(bannerTimer);
+    if (reduced || document.hidden) return;
+    bannerTimer = setInterval(() => {
+      if (!$("#view-home").hidden) go(bannerIndex + 1, true);
+    }, 4500);
+  };
+  const pause = () => {
+    clearInterval(bannerTimer); clearTimeout(bannerResumeTimer);
+    bannerResumeTimer = setTimeout(start, 5000);
+  };
+  track.onscroll = () => {
+    const slides = $$(".home-banner", track);
+    if (!slides.length) return;
+    const nearest = slides.reduce((best, slide, i) =>
+      Math.abs((slide.offsetLeft - track.offsetLeft) - track.scrollLeft) < Math.abs((slides[best].offsetLeft - track.offsetLeft) - track.scrollLeft) ? i : best, 0);
+    bannerIndex = nearest;
+    $$("#bannerDots i").forEach((dot, i) => dot.classList.toggle("active", i === nearest));
+  };
+  ["pointerdown", "touchstart", "wheel", "focusin"].forEach((event) =>
+    track.addEventListener(event, pause, { passive: true }));
+  start();
+}
+let revealObserver = null;
+function setupHomeReveal() {
+  const items = $$("#view-home .reveal, #view-home .reveal-card");
+  if (!("IntersectionObserver" in window) ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    items.forEach((el) => el.classList.add("in"));
+    return;
+  }
+  if (!revealObserver) {
+    revealObserver = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("in");
+          revealObserver.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.08, rootMargin: "0px 0px -24px 0px" });
+  }
+  items.forEach((el) => { if (!el.classList.contains("in")) revealObserver.observe(el); });
+}
+function scrollHomeTo(name) {
+  const targets = {
+    top: $("#homeTabs"), flash: $("#flashSection"), featured: $("#featuredSection"),
+    recommendations: $("#recommendationsSection"), restaurants: $("#restaurantsSection"),
+    steps: $("#restaurantSteps"), categories: $("#categoriesSection")
+  };
+  const el = targets[name];
+  if (el) el.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
 }
 function renderHome() {
   const fr = state.lang !== "en";
-  // Bouton restaurant visible (sauf si déjà restaurant)
-  const cta = $("#restaurantCta");
-  if (cta) {
-    cta.innerHTML = state.myRestaurant ? "" : `
-      <div class="restaurant-cta">
-        <span class="cta-icon">🍽️</span>
-        <div style="flex:1"><strong>${t("restaurantCta")}</strong><p>${t("restaurantCtaSub")}</p></div>
-        <button class="btn primary" data-action="restaurant-cta">${fr ? "Commencer" : "Start"}</button>
-      </div>`;
-  }
-  const quick = $("#quickRow");
-  if (quick) {
-    quick.innerHTML = [
-      ["scan", "▣", t("scan")], ["orders", "🧾", t("orders")], ["cart", "🛒", t("cart")],
-      ["account", "👤", t("account")], ["help", "❓", t("help")]
-    ].map(([go, icon, label]) =>
-      `<button class="quick-item" data-quick="${go}"><span class="q-icon">${icon}</span>${label}</button>`).join("");
-  }
-  $("#catRow").innerHTML = CATEGORIES.map((c) =>
-    `<button class="cat-chip ${state.category === c ? "active" : ""}" data-cat="${esc(c)}">
-       <span class="cat-icon">${CATEGORY_ICONS[c] || "🍽️"}</span>${esc(c)}</button>`).join("");
+  renderHomeStatic();
 
-  const rests = state.restaurants.filter((r) =>
+  const promoDishesAll = state.dishes.filter((d) => promoPct(d) > 0 && restaurantById(d.restaurant_id));
+  const maxPromo = promoDishesAll.reduce((max, d) => Math.max(max, promoPct(d)), 0);
+  const homeTabs = $("#homeTabs");
+  if (homeTabs) {
+    homeTabs.innerHTML = `
+      <button class="${state.homeTab === "forYou" ? "active" : ""}" data-home-tab="forYou">${homeText("Pour vous", "For you")}</button>
+      <button class="${state.homeTab === "flash" ? "active" : ""}" data-home-tab="flash">⚡ ${t("flash")}${maxPromo ? ` -${maxPromo}%` : ""}</button>
+      <button class="${state.homeTab === "restaurants" ? "active" : ""}" data-home-tab="restaurants">${t("restaurants")}</button>`;
+  }
+
+  const quartierSelect = $("#quartierSelect");
+  if (quartierSelect) {
+    const quartiers = [...new Set(state.restaurants
+      .filter((r) => !state.city || r.city === state.city)
+      .map((r) => (r.quartier || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
+    if (state.quartier && !quartiers.includes(state.quartier)) state.quartier = "";
+    quartierSelect.innerHTML = `<option value="">${homeText("Tous les quartiers", "All neighbourhoods")}</option>` +
+      quartiers.map((q) => `<option ${q === state.quartier ? "selected" : ""}>${esc(q)}</option>`).join("");
+  }
+
+  const grouped = $("#groupedContent");
+  if (grouped) {
+    grouped.innerHTML = promoDishesAll.length
+      ? `<div class="grouped-row">${promoDishesAll.slice(0, 8).map((d) => dishCardHTML(d, true)).join("")}</div>
+         <p class="grouped-note">🎟️ ${t("couponsSoon")}</p>`
+      : homeEmptyHTML("🎁",
+          homeText("Les offres groupées arrivent avec les premiers restaurants.",
+                   "Bundle offers will arrive with the first restaurants."),
+          homeText("Les coupons arrivent bientôt. Aucun faux prix, aucune fausse remise.",
+                   "Coupons are coming soon. No fake prices, no fake discounts."),
+          restaurantCtaButton(homeText("Je suis un restaurant", "I run a restaurant")));
+  }
+
+  $("#catRow").innerHTML = HOME_CATEGORIES.map(([name, icon, color]) =>
+    `<button class="cat-tile ${state.category === name ? "active" : ""}" data-cat="${esc(name)}">
+       <span class="cat-circle" style="background:${color}">${icon}</span>
+       <span>${fr ? name : ({ "Tous": "All", "Grillades": "Grills", "Poulet": "Chicken", "Riz": "Rice",
+         "Poisson": "Fish", "Burgers": "Burgers", "Pizza": "Pizza", "Pâtes": "Pasta",
+         "Boissons": "Drinks", "Desserts": "Desserts", "Salades": "Salads", "Viandes": "Meats" }[name] || name)}</span>
+     </button>`).join("");
+
+  const locationMatches = (r) =>
     (!state.city || r.city === state.city) &&
+    (!state.quartier || (r.quartier || "").trim() === state.quartier);
+  const rests = state.restaurants.filter((r) =>
+    locationMatches(r) &&
     (!state.onlyOpen || openStatus(r).open) &&
+    (!state.onlyFreeDelivery || (r.delivery_enabled && !r.delivery_fee)) &&
     matchesQuery(`${r.name} ${r.quartier || ""} ${r.city} ${r.description || ""}`));
-  $("#restaurantGrid").innerHTML = rests.map((r) => restaurantCardHTML(r, r.plan === "premium")).join("");
+  $("#restaurantGrid").innerHTML = rests.map((r) => restaurantCardHTML(r, false)).join("");
   const rEmpty = $("#restaurantEmpty");
   rEmpty.hidden = rests.length > 0;
   if (!rests.length) {
-    const searching = Boolean(state.query || state.city || state.onlyOpen);
-    rEmpty.innerHTML = `<span class="empty-icon">🍽️</span><strong>${
-      searching ? (fr ? "Aucun restaurant trouvé." : "No restaurant found.") : t("emptyRestaurants")}</strong><br>${
-      searching ? (fr ? "Essaie un autre mot ou enlève les filtres." : "Try another word or clear the filters.")
-                : t("emptyRestaurantsSub")}
-      ${!state.myRestaurant ? `<br><button class="btn primary" data-action="restaurant-cta">${t("restaurantCta")}</button>` : ""}`;
+    const searching = Boolean(state.query || state.city || state.quartier || state.onlyOpen || state.onlyFreeDelivery);
+    rEmpty.innerHTML = homeEmptyHTML("🍽️",
+      searching ? homeText("Aucun restaurant trouvé.", "No restaurant found.") : t("emptyRestaurants"),
+      searching ? homeText("Essaie un autre mot ou enlève les filtres.", "Try another word or clear the filters.")
+                : t("emptyRestaurantsSub"),
+      restaurantCtaButton());
   }
 
-  // Offres flash : seulement de vraies promos décidées par le restaurant
-  const flash = state.dishes.filter((d) => promoPct(d) > 0 && restaurantById(d.restaurant_id));
-  const flashSection = $("#flashSection");
-  if (flashSection) {
-    flashSection.hidden = flash.length === 0;
-    if (flash.length) {
-      $("#flashRow").innerHTML = flash.slice(0, 12).map((d) => dishCardHTML(d)).join("");
-      updateFlashCountdown();
-    }
-  }
-  // À la une : Premium seulement, si présents
-  const featured = state.restaurants.filter((r) => r.plan === "premium" &&
-    (!state.city || r.city === state.city));
-  const featuredSection = $("#featuredSection");
-  if (featuredSection) {
-    featuredSection.hidden = featured.length === 0;
-    if (featured.length)
-      $("#featuredRow").innerHTML = featured.map((r) => restaurantCardHTML(r, true)).join("");
-  }
+  const flash = promoDishesAll.filter((d) => locationMatches(restaurantById(d.restaurant_id)));
+  $("#flashRow").innerHTML = flash.slice(0, 12).map((d) => dishCardHTML(d, true)).join("");
+  $("#flashEmpty").innerHTML = flash.length ? "" : homeEmptyHTML("⚡",
+    homeText("Les offres flash arrivent bientôt.", "Flash deals are coming soon."),
+    homeText("Dès qu'un restaurant baisse vraiment un prix, son plat apparaîtra ici avec le compte à rebours.",
+             "As soon as a restaurant really lowers a price, its dish will appear here with the countdown."),
+    restaurantCtaButton(homeText("Publier mes plats", "Publish my dishes")));
+  updateFlashCountdown();
 
-  // Tri et filtres façon AliExpress
+  const featured = state.restaurants.filter((r) => r.plan === "premium" && locationMatches(r));
+  $("#featuredRow").innerHTML = featured.map((r) => restaurantCardHTML(r, true)).join("");
+  $("#featuredEmpty").innerHTML = featured.length ? "" : homeEmptyHTML("⭐",
+    homeText("Les restaurants à la une arrivent bientôt.", "Featured restaurants are coming soon."),
+    homeText("Les restaurants Premium apparaîtront ici, avec leur vrai statut ouvert ou fermé.",
+             "Premium restaurants will appear here, with their real open or closed status."),
+    restaurantCtaButton(homeText("Créer mon restaurant", "Create my restaurant")));
+
+  const recommendTabs = $("#recommendTabs");
+  if (recommendTabs) {
+    recommendTabs.innerHTML = `
+      <button class="${state.recommendTab === "forYou" ? "active" : ""}" data-recommend-tab="forYou">${homeText("Pour vous", "For you")}</button>
+      <button class="${state.recommendTab === "top" ? "active" : ""}" data-recommend-tab="top">${homeText("Premiers choix", "Top picks")}</button>
+      <span class="relevance-label">${homeText("Tri : Pertinence", "Sort: Relevance")}</span>`;
+  }
   const sortBar = $("#sortBar");
   if (sortBar) {
     const chip = (key, label) =>
       `<button class="sort-chip ${state.sort === key ? "active" : ""}" data-sort="${key}">${label}</button>`;
     sortBar.innerHTML =
-      chip("default", t("sortDefault")) + chip("priceAsc", t("sortPriceAsc")) +
-      chip("priceDesc", t("sortPriceDesc")) + chip("rating", t("sortRating")) +
-      `<button class="sort-chip ${state.onlyPromo ? "active" : ""}" data-filter="promo">⚡ ${t("onlyPromo")}</button>` +
-      `<button class="sort-chip ${state.onlyOpen ? "active" : ""}" data-filter="open">● ${t("onlyOpen")}</button>`;
+      chip("default", homeText("Pertinence", "Relevance")) +
+      chip("priceAsc", t("sortPriceAsc")) + chip("priceDesc", t("sortPriceDesc")) +
+      chip("rating", t("sortRating")) +
+      `<button class="sort-chip ${state.onlyPromo ? "active" : ""}" data-filter="promo">⚡ ${t("onlyPromo")}</button>`;
+    const sortSelect = $("#sortSelect");
+    if (sortSelect) sortSelect.value = state.sort;
+  }
+  const recommendChips = $("#recommendChips");
+  if (recommendChips) {
+    const allActive = !state.onlyFreeDelivery && !state.onlyOpen;
+    recommendChips.innerHTML = `
+      <button class="sort-chip ${allActive ? "active" : ""}" data-filter="all">${homeText("Tous", "All")}</button>
+      <button class="sort-chip ${state.onlyFreeDelivery ? "active" : ""}" data-filter="freeDelivery">🛵 ${homeText("Livraison gratuite", "Free delivery")}</button>
+      <button class="sort-chip ${state.onlyOpen ? "active" : ""}" data-filter="open">● ${homeText("Ouverts maintenant", "Open now")}</button>`;
   }
 
   let dishes = state.dishes.filter((d) => {
     const r = restaurantById(d.restaurant_id);
-    if (!r) return false;
-    if (state.city && r.city !== state.city) return false;
-    if (state.category !== "Tout" && d.category !== state.category) return false;
+    if (!r || !locationMatches(r)) return false;
+    if (!dishMatchesHomeCategory(d)) return false;
     if (state.onlyPromo && promoPct(d) === 0) return false;
     if (state.onlyOpen && !openStatus(r).open) return false;
+    if (state.onlyFreeDelivery && !(r.delivery_enabled && !r.delivery_fee)) return false;
     if (state.mode === "livraison" && !r.delivery_enabled) return false;
     return matchesQuery(`${d.name} ${d.description || ""} ${r.name} ${d.category || ""}`);
   });
+  if (state.recommendTab === "top" && state.sort === "default") {
+    dishes = dishes.slice().sort((a, b) => {
+      const score = (d) => {
+        const rating = dishRating(d), r = restaurantById(d.restaurant_id);
+        return (rating ? Number(rating.avg) * 10 + Math.min(rating.count, 20) : 0) +
+          promoPct(d) + (r && openStatus(r).open ? 5 : 0);
+      };
+      return score(b) - score(a);
+    });
+  }
   if (state.sort === "priceAsc") dishes = dishes.slice().sort((a, b) => a.price - b.price);
   if (state.sort === "priceDesc") dishes = dishes.slice().sort((a, b) => b.price - a.price);
   if (state.sort === "rating") dishes = dishes.slice().sort((a, b) => {
@@ -381,13 +716,17 @@ function renderHome() {
   const dEmpty = $("#dishEmpty");
   dEmpty.hidden = dishes.length > 0;
   if (!dishes.length) {
-    const searching = Boolean(state.query || state.category !== "Tout" || state.onlyPromo || state.onlyOpen);
-    dEmpty.innerHTML = `<span class="empty-icon">🥘</span>${
-      searching ? (fr ? "Aucun plat ne correspond. Essaie un autre mot ou enlève les filtres."
-                      : "No dish matches. Try another word or clear the filters.")
-                : t("emptyDishes")}`;
+    const searching = Boolean(state.query || state.category !== "Tous" || state.onlyPromo ||
+      state.onlyOpen || state.onlyFreeDelivery || state.city || state.quartier);
+    dEmpty.innerHTML = homeEmptyHTML("🥘",
+      searching ? homeText("Aucun plat ne correspond.", "No dish matches.") : t("emptyDishes"),
+      searching ? homeText("Essaie un autre mot ou enlève les filtres.", "Try another word or clear the filters.")
+                : homeText("Les premiers plats publiés par les restaurants apparaîtront ici, avec leurs vrais prix.",
+                           "The first dishes published by restaurants will appear here, with their real prices."),
+      restaurantCtaButton());
   }
   updateCartBadge();
+  setupHomeReveal();
 }
 function updateFlashCountdown() {
   const el = $("#flashCountdown");
@@ -398,31 +737,9 @@ function updateFlashCountdown() {
   const h = String(Math.floor(diff / 3600000)).padStart(2, "0");
   const m = String(Math.floor(diff % 3600000 / 60000)).padStart(2, "0");
   const sec = String(Math.floor(diff % 60000 / 1000)).padStart(2, "0");
-  el.textContent = `${t("endsIn")} ${h}:${m}:${sec}`;
+  el.innerHTML = `<span>${h}</span>:<span>${m}</span>:<span>${sec}</span>`;
 }
-setInterval(() => { if (!$("#flashSection").hidden) updateFlashCountdown(); }, 1000);
-function dishCardHTML(d) {
-  const r = restaurantById(d.restaurant_id);
-  const pct = promoPct(d);
-  const rating = dishRating(d);
-  const photo = d.photo_url
-    ? `<img class="dish-photo" src="${esc(d.photo_url)}" alt="${esc(d.name)}" loading="lazy">`
-    : `<div class="dish-photo">${CATEGORY_ICONS[d.category] || "🍛"}</div>`;
-  return `<div class="dish-card" data-dish="${d.id}" role="button" tabindex="0">
-    ${pct ? `<span class="promo-badge">-${pct}%</span>` : ""}
-    ${photo}
-    <div class="dish-body">
-      <div class="dish-name">${esc(d.name)}</div>
-      <div class="dish-rest">${esc(r ? r.name : "")}</div>
-      ${rating ? `<div class="dish-meta"><span class="star">★ ${rating.avg}</span> (${rating.count})</div>` : ""}
-      ${r ? `<div class="dish-meta">${openBadge(r)}</div>` : ""}
-      <div class="dish-foot">
-        <span><span class="price">${fcfa(d.price)}</span>${
-          pct ? `<span class="old-price">${fcfa(d.old_price)}</span>` : ""}</span>
-        <button class="plus-btn" data-add="${d.id}" aria-label="${t("add")}">+</button>
-      </div>
-    </div></div>`;
-}
+setInterval(() => { if (!$("#view-home").hidden) updateFlashCountdown(); }, 1000);
 
 /* ---------- Boutique ---------- */
 function openShop(id) {
@@ -563,8 +880,11 @@ function addToCart(dishId, qty, note) {
 }
 function cartCount() { return state.cart.reduce((a, x) => a + x.qty, 0); }
 function updateCartBadge() {
-  const b = $("#cartBadge"); const n = cartCount();
-  b.hidden = n === 0; b.textContent = n;
+  const n = cartCount();
+  ["#cartBadge", "#homeCartBadge"].forEach((selector) => {
+    const b = $(selector);
+    if (b) { b.hidden = n === 0; b.textContent = n; }
+  });
 }
 function cartGroups() {
   const groups = {};
@@ -1761,12 +2081,11 @@ function applyLang() {
   document.documentElement.lang = state.lang;
   $$("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
   $("#langLabel").textContent = state.lang.toUpperCase();
-  $("#searchInput").placeholder = t("searchPh");
+  updateSearchPlaceholder(true);
   const banner = $("#configBanner");
   banner.hidden = CONFIGURED;
   banner.textContent = t("configBanner");
-  const sloganEl = $(".brand-slogan");
-  if (sloganEl) sloganEl.textContent = t("slogan");
+  homeStaticSignature = "";
   renderHome();
   if (!$("#view-restaurant").hidden) renderRestaurant();
   if (!$("#view-account").hidden) renderAccount();
@@ -1803,25 +2122,98 @@ function renderSuggestions() {
 }
 
 /* ---------- Démarrage ---------- */
+const SEARCH_EXAMPLES = {
+  fr: ["Poulet braisé", "Riz gras", "Jus de bissap", "Poisson braisé", "Attiéké poisson"],
+  en: ["Grilled chicken", "Jollof rice", "Bissap juice", "Grilled fish", "Attieke and fish"]
+};
+let searchExampleIndex = 0;
+function updateSearchPlaceholder(reset) {
+  const input = $("#searchInput");
+  if (!input || input.value || document.activeElement === input) return;
+  if (reset) searchExampleIndex = 0;
+  const examples = SEARCH_EXAMPLES[state.lang] || SEARCH_EXAMPLES.fr;
+  input.placeholder = examples[searchExampleIndex % examples.length];
+}
+let rotatingIndex = 0;
+function updateRotatingText(reset) {
+  const el = $("#rotatingText");
+  if (!el) return;
+  const lines = state.lang === "en"
+    ? ["All tastes, the best prices.", "Free until March 31, 2027"]
+    : ["Tous les goûts, les meilleurs prix.", "Gratuit jusqu'au 31 mars 2027"];
+  if (reset) rotatingIndex = 0;
+  el.classList.add("rotating-out");
+  setTimeout(() => {
+    el.textContent = lines[rotatingIndex % lines.length];
+    el.classList.remove("rotating-out");
+  }, reset ? 0 : 260);
+}
 function init() {
   $("#splashLogo").innerHTML = logoSVG(96);
-  $("#heroBell").innerHTML = logoSVG(74);
-  $("#footerBrand").innerHTML = logoSVG(40);
-  $("#brandHome").innerHTML = `${logoSVG(34)}<span><span class="brand-name">Zang<span>ora</span></span>
-    <span class="brand-slogan">${t("slogan")}</span></span>`;
+  $("#brandHome").innerHTML = `${logoSVG(36)}<span class="brand-name">Zang<span>ora</span></span>`;
+  updateRotatingText(true);
+  updateSearchPlaceholder(true);
+  if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    setInterval(() => { rotatingIndex += 1; updateRotatingText(false); }, 3600);
+    setInterval(() => { searchExampleIndex += 1; updateSearchPlaceholder(false); }, 3200);
+  }
   setTimeout(() => $("#splash").classList.add("gone"), 1400);
   $("#splash").addEventListener("click", () => $("#splash").classList.add("gone"));
 
-  $("#brandHome").onclick = () => showView("home");
-  $("#langBtn").onclick = toggleLang;
+  $("#brandHome").onclick = () => { showView("home"); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  $("#langBtn").onclick = () => { toggleLang(); updateRotatingText(true); updateSearchPlaceholder(true); };
   $("#helpBtn").onclick = () => openLegal("help");
   $("#refreshBtn").onclick = loadData;
+  $("#searchCamera").onclick = () => showView("scan");
+  $("#topCart").onclick = () => showView("cart");
+  $("#topBell").onclick = () => {
+    if (state.myRestaurant) showView("restaurant");
+    else if (state.myOrders.length) showView("orders");
+    else toast(homeText("Aucune notification pour le moment.", "No notifications yet."));
+  };
+  $("#searchPromo").onclick = () => {
+    state.onlyPromo = true; state.homeTab = "flash"; renderHome(); scrollHomeTo("flash");
+  };
+  $("#searchGo").onclick = () => {
+    $("#searchInput").blur(); showView("home"); scrollHomeTo("recommendations");
+  };
+  $("#positionBtn").onclick = () => {
+    if (!navigator.geolocation) {
+      toast(homeText("La position n'est pas disponible sur cet appareil.", "Location is not available on this device."));
+      return;
+    }
+    toast(homeText("Recherche de ta position…", "Finding your location…"));
+    navigator.geolocation.getCurrentPosition(
+      () => toast(homeText("Position trouvée. Choisis ta ville et ton quartier pour filtrer les restaurants.",
+                           "Location found. Choose your city and neighbourhood to filter restaurants.")),
+      () => toast(homeText("Position non autorisée. Choisis ta ville et ton quartier à la main.",
+                           "Location not allowed. Choose your city and neighbourhood manually.")),
+      { timeout: 8000, maximumAge: 300000 });
+  };
+  $("#filterToggle").onclick = () => {
+    const panel = $("#filterPanel");
+    panel.hidden = !panel.hidden;
+    $("#filterToggle").setAttribute("aria-expanded", String(!panel.hidden));
+  };
+  $("#sortSelect").onchange = (e) => { state.sort = e.target.value; renderHome(); };
 
-  let lastY = 0;
+  /* Anti-tremblement : seuils éloignés (repli après 170 px, réouverture
+     avant 35 px), un seul contrôle par image, et aucun changement si
+     l'état est déjà le bon. Le repli ne peut donc pas faire osciller
+     la page autour d'un même point de défilement. */
+  let topbarCompact = false, scrollTicking = false;
   window.addEventListener("scroll", () => {
-    const y = window.scrollY;
-    $("#topbar").classList.toggle("compact", y > 90);
-    lastY = y;
+    if (scrollTicking) return;
+    scrollTicking = true;
+    requestAnimationFrame(() => {
+      const y = Math.max(0, window.scrollY);
+      const next = topbarCompact ? y > 35 : y > 170;
+      if (next !== topbarCompact) {
+        topbarCompact = next;
+        $("#topbar").classList.toggle("compact", next);
+      }
+      scrollTicking = false;
+    });
   }, { passive: true });
 
   const search = $("#searchInput");
@@ -1831,17 +2223,23 @@ function init() {
     if ($("#view-home").hidden) showView("home"); else renderHome();
     renderSuggestions();
   });
-  search.addEventListener("focus", renderSuggestions);
-  search.addEventListener("blur", () =>
-    setTimeout(() => { $("#searchSuggest").hidden = true; }, 180));
+  search.addEventListener("focus", () => {
+    search.placeholder = t("searchPh");
+    renderSuggestions();
+  });
+  search.addEventListener("blur", () => {
+    setTimeout(() => { $("#searchSuggest").hidden = true; updateSearchPlaceholder(false); }, 180);
+  });
   search.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); search.blur(); }
     if (e.key === "Escape") { search.value = ""; state.query = ""; $("#searchSuggest").hidden = true; renderHome(); }
   });
   $("#clearSearch").onclick = () => {
-    search.value = ""; state.query = ""; $("#clearSearch").hidden = true; renderHome();
+    search.value = ""; state.query = ""; $("#clearSearch").hidden = true;
+    updateSearchPlaceholder(false); renderHome();
   };
-  $("#citySelect").onchange = (e) => { state.city = e.target.value; renderHome(); };
+  $("#citySelect").onchange = (e) => { state.city = e.target.value; state.quartier = ""; renderHome(); };
+  $("#quartierSelect").onchange = (e) => { state.quartier = e.target.value; renderHome(); };
   const setMode = (mode) => {
     state.mode = mode;
     $("#modePickup").classList.toggle("active", mode === "retrait");
@@ -1863,14 +2261,36 @@ function init() {
     if (close) close.closest(".modal").hidden = true;
     const legal = e.target.closest("[data-legal]");
     if (legal) openLegal(legal.dataset.legal);
+    const homeTab = e.target.closest("[data-home-tab]");
+    if (homeTab) {
+      state.homeTab = homeTab.dataset.homeTab;
+      renderHome();
+      scrollHomeTo(state.homeTab === "flash" ? "flash" :
+        state.homeTab === "restaurants" ? "restaurants" : "top");
+      return;
+    }
+    const recommendTab = e.target.closest("[data-recommend-tab]");
+    if (recommendTab) { state.recommendTab = recommendTab.dataset.recommendTab; renderHome(); return; }
+    const homeScroll = e.target.closest("[data-home-scroll]");
+    if (homeScroll) {
+      if (homeScroll.dataset.homeFilter === "promo") state.onlyPromo = true;
+      if (homeScroll.dataset.homeScroll === "flash") state.homeTab = "flash";
+      if (homeScroll.dataset.homeScroll === "restaurants") state.homeTab = "restaurants";
+      renderHome(); scrollHomeTo(homeScroll.dataset.homeScroll);
+      return;
+    }
+    const homeLang = e.target.closest("[data-home-lang]");
+    if (homeLang) { toggleLang(); updateRotatingText(true); updateSearchPlaceholder(true); return; }
     const cat = e.target.closest("[data-cat]");
-    if (cat) { state.category = cat.dataset.cat; renderHome(); }
+    if (cat) { state.category = cat.dataset.cat; renderHome(); scrollHomeTo("recommendations"); }
     const sortChip = e.target.closest("[data-sort]");
     if (sortChip) { state.sort = sortChip.dataset.sort; renderHome(); }
     const filterChip = e.target.closest("[data-filter]");
     if (filterChip) {
       if (filterChip.dataset.filter === "promo") state.onlyPromo = !state.onlyPromo;
       if (filterChip.dataset.filter === "open") state.onlyOpen = !state.onlyOpen;
+      if (filterChip.dataset.filter === "freeDelivery") state.onlyFreeDelivery = !state.onlyFreeDelivery;
+      if (filterChip.dataset.filter === "all") { state.onlyOpen = false; state.onlyFreeDelivery = false; }
       renderHome();
     }
     const ctaBtn = e.target.closest('[data-action="restaurant-cta"]');
@@ -1887,7 +2307,12 @@ function init() {
       return;
     }
     const add = e.target.closest("[data-add]");
-    if (add) { e.stopPropagation(); addToCart(add.dataset.add, 1); return; }
+    if (add) {
+      e.stopPropagation();
+      add.classList.remove("plus-pop"); void add.offsetWidth; add.classList.add("plus-pop");
+      addToCart(add.dataset.add, 1);
+      return;
+    }
     const shop = e.target.closest("[data-shop]");
     if (shop) { $("#dishModal").hidden = true; openShop(shop.dataset.shop); return; }
     const dish = e.target.closest("[data-dish]");
