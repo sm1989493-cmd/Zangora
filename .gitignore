@@ -1,0 +1,11 @@
+# Secrets : ne jamais pousser de clé secrète sur GitHub
+.env
+.env.*
+*.key
+*.pem
+service-account*.json
+
+# Outils locaux
+node_modules/
+.DS_Store
+.vscode/

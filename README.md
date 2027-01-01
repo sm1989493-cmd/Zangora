@@ -1,0 +1,122 @@
+# Zangora
+
+Menus numériques et commande en ligne pour les restaurants du Burkina Faso,
+de Côte d'Ivoire et du Togo. Prix en FCFA, QR code, aucune application à installer.
+
+**Tous les goûts, les meilleurs prix.**
+
+Gratuit pour les restaurants jusqu'au 31 mars 2027 (offre Essentiel),
+puis Essentiel 2 000, Choice 4 000, Premium 7 000 FCFA/mois.
+
+Ce dépôt contient le vrai code de Zangora : un site simple, sans étape de
+construction, qui s'ouvre directement dans Chrome. Les comptes, les
+restaurants, les plats et les commandes vivent dans Supabase (gratuit).
+La connexion Google est la vraie connexion Google.
+
+## Ce qu'il y a dans le dépôt
+
+- `index.html`, `styles.css`, `app.js` : l'application complète.
+- `config.js` : les réglages à remplir (voir étape 2).
+- `config.example.js` : le modèle de `config.js`.
+- `supabase/schema.sql` : les tables et la sécurité de la base de données.
+
+## Étape 1 — Créer le projet Supabase (gratuit)
+
+1. Va sur https://supabase.com et connecte-toi avec ton compte Google.
+2. **New project** : nom `zangora`, choisis un mot de passe de base de
+   données et garde-le en lieu sûr, région la plus proche (Europe).
+3. Attends la fin de la création (1 à 2 minutes).
+4. Menu de gauche : **SQL Editor** → **New query**.
+5. Ouvre le fichier `supabase/schema.sql` de ce dépôt, copie tout,
+   colle-le dans l'éditeur. Avant de lancer, remplace dans le fichier
+   `REMPLACE-PAR-TON-EMAIL@gmail.com` par ton adresse Gmail (celle du
+   patron de Zangora). Puis appuie sur **Run**.
+6. Menu de gauche : **Project Settings** (la roue) → **API**.
+   Note deux valeurs : **Project URL** et la clé **anon public**.
+
+## Étape 2 — Remplir config.js
+
+Ouvre `config.js` et remplis :
+
+```js
+window.ZANGORA_CONFIG = {
+  SUPABASE_URL: "https://ton-projet.supabase.co",
+  SUPABASE_ANON_KEY: "ta-clé-anon-publique",
+  ADMIN_EMAIL: "ton-email@gmail.com"
+};
+```
+
+La clé **anon** est publique, c'est normal : la sécurité vient des règles
+du schéma SQL. Ne mets **jamais** la clé **service_role** dans ce dépôt,
+elle donne tous les droits.
+
+Pousse ensuite le changement sur GitHub (le site se mettra à jour tout seul
+après l'étape 4).
+
+## Étape 3 — Activer la vraie connexion Google
+
+1. Va sur https://console.cloud.google.com avec ton compte Google.
+2. Crée un projet nommé `Zangora`.
+3. Menu **APIs & Services** → **OAuth consent screen** :
+   type **External**, nom de l'application `Zangora`, ton email de support.
+   Enregistre, puis **Publish app** quand c'est proposé.
+4. Menu **APIs & Services** → **Credentials** → **Create credentials** →
+   **OAuth client ID** → type **Web application**.
+5. Dans **Authorized redirect URIs**, ajoute l'adresse de retour Supabase :
+   `https://ton-projet.supabase.co/auth/v1/callback`
+   (remplace `ton-projet` par celui de ton Project URL).
+6. Copie le **Client ID** et le **Client secret** affichés.
+7. Retourne dans Supabase : **Authentication** → **Providers** → **Google** :
+   active-le, colle le Client ID et le Client secret, enregistre.
+8. Toujours dans Supabase : **Authentication** → **URL Configuration** :
+   - **Site URL** : l'adresse de ton site (étape 4, ex. `https://zangora.pages.dev`)
+   - **Redirect URLs** : ajoute la même adresse, plus `http://localhost:8000`
+     si tu testes sur un ordinateur.
+
+La connexion Google est gratuite. Aucun mot de passe Google n'est jamais
+demandé dans Zangora : Google affiche sa propre page officielle.
+
+## Étape 4 — Publier gratuitement sur Cloudflare Pages
+
+1. Va sur https://dash.cloudflare.com et connecte-toi (ou crée un compte gratuit).
+2. **Workers & Pages** → **Create** → onglet **Pages** →
+   **Connect to Git**.
+3. Autorise Cloudflare à voir ton GitHub, choisis le dépôt **Zangora**.
+4. Réglages de construction : laisse tout vide.
+   - Framework preset : **None**
+   - Build command : *(vide)*
+   - Build output directory : `/` (ou vide selon l'écran)
+5. **Save and Deploy**. Après une minute, ton site est en ligne sur une
+   adresse du type `https://zangora.pages.dev`.
+6. Mets cette adresse dans Supabase (étape 3, point 8) si ce n'est pas fait.
+
+Le lien s'ouvre directement dans Chrome, pour tout le monde, sans Muse.
+Chaque changement poussé sur GitHub republie le site automatiquement.
+
+Plus tard, quand tu pourras payer le domaine **zangora.app**, on le branchera
+dans Cloudflare Pages → **Custom domains**, sans refaire le site.
+
+## Étape 5 — Tester comme un vrai client
+
+1. Ouvre l'adresse du site sur un autre téléphone.
+2. Compte → Je suis un restaurant → S'inscrire → Continuer avec Google.
+3. Crée ton restaurant, ajoute ta photo avec le bouton +, publie un plat.
+4. Section QR code : imprime ou partage ton affiche, scanne-la avec un
+   autre téléphone : ta boutique s'ouvre.
+5. Passe une commande test depuis l'autre téléphone (offre Choice ou
+   Premium validée dans ton tableau administrateur pour les commandes
+   en ligne) et écoute la cloche des nouvelles commandes.
+
+## Bon à savoir
+
+- Sans restaurant inscrit, l'accueil dit honnêtement « Les premiers
+  restaurants arrivent bientôt ». Il n'y a aucun restaurant inventé.
+- Les coupons et bonus sont visibles mais ne fonctionnent pas encore :
+  Zangora ne rembourse aucune réduction. Seuls les prix barrés décidés
+  par le restaurant lui-même sont de vraies promotions.
+- Le client paie directement le restaurant. Zangora ne touche pas
+  l'argent des commandes.
+- Le tableau administrateur n'apparaît que pour l'email écrit dans
+  `ADMIN_EMAIL` (et dans la fonction `is_admin()` du schéma SQL).
+- Pour tester en local : `python3 -m http.server 8000` dans ce dossier,
+  puis http://localhost:8000.
