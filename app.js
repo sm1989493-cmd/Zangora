@@ -701,11 +701,69 @@ function dishMatchesHomeCategory(d, category) {
   const haystack = norm(`${d.category || ""} ${d.name || ""} ${d.description || ""}`);
   return words.some((w) => haystack.includes(norm(w)));
 }
+function deliveryFeeOf(r) {
+  return Math.max(0, Number(r && r.delivery_fee) || 0);
+}
 function deliveryLabel(r) {
   if (!r || !r.delivery_enabled) return "";
-  return r.delivery_fee > 0
-    ? `🛵 ${t("delivery")} ${fcfa(r.delivery_fee)}`
+  return deliveryFeeOf(r) > 0
+    ? `🛵 ${t("delivery")} +${fcfa(deliveryFeeOf(r))}`
     : `🛵 ${homeText("Livraison gratuite", "Free delivery")}`;
+}
+/* Quartiers desservis : texte libre du restaurant, rangé dans la
+   description existante avec un marqueur, sans nouvelle colonne ni SQL.
+   On le retire de la description affichée et on le montre dans la
+   carte Livraison de la boutique. */
+const DELIVERY_ZONES_MARKER = "🛵 Quartiers livrés :";
+function deliveryZonesOf(r) {
+  const desc = String((r && r.description) || "");
+  const line = desc.split("\n").find((x) => x.trim().startsWith(DELIVERY_ZONES_MARKER));
+  return line ? line.trim().slice(DELIVERY_ZONES_MARKER.length).trim() : "";
+}
+function cleanRestaurantDescription(desc) {
+  return String(desc || "").split("\n")
+    .filter((x) => !x.trim().startsWith(DELIVERY_ZONES_MARKER))
+    .join("\n").trim();
+}
+function withDeliveryZones(desc, zones) {
+  const clean = cleanRestaurantDescription(desc);
+  const z = String(zones || "").trim().replace(/\s*\n\s*/g, ", ").slice(0, 300);
+  return [clean, z ? DELIVERY_ZONES_MARKER + " " + z : ""].filter(Boolean).join("\n") || null;
+}
+function deliveryInfoHTML(r, fr) {
+  if (!r) return "";
+  if (!r.delivery_enabled) return `<div class="delivery-info is-pickup-only">
+    <strong>🏃 ${fr ? "Retrait seulement" : "Pickup only"}</strong>
+    <span>${fr ? "Ce restaurant ne propose pas la livraison : tu viens récupérer ta commande, sans frais."
+               : "This restaurant does not offer delivery: you pick up your order, with no fee."}</span></div>`;
+  const fee = deliveryFeeOf(r);
+  const zones = deliveryZonesOf(r);
+  return `<div class="delivery-info">
+    <strong>🛵 ${fr ? "Livraison" : "Delivery"} ${fee > 0 ? "+" + fcfa(fee) : (fr ? "gratuite" : "free")}</strong>
+    <span>${fr
+      ? "Prix fixé par le restaurant, ajouté au total seulement si tu choisis Livraison. Retrait : 0 FCFA."
+      : "Price set by the restaurant, added to the total only if you choose Delivery. Pickup: 0 FCFA."}</span>
+    ${zones ? `<span>📍 ${fr ? "Quartiers livrés" : "Areas delivered"} : ${esc(zones)}</span>` : ""}
+  </div>`;
+}
+/* Position partagée par le client : lien Google Maps rangé dans
+   l'adresse de la commande, sans nouvelle colonne. */
+function mapsUrlFromText(text) {
+  const m = String(text || "").match(/https:\/\/(?:www\.)?google\.com\/maps\?q=[^\s|]+/);
+  return m ? m[0] : "";
+}
+function addressWithoutMapsUrl(text) {
+  return String(text || "")
+    .replace(/\|?\s*📍\s*Position\s*:\s*https:\/\/(?:www\.)?google\.com\/maps\?q=[^\s|]+/g, "")
+    .replace(/https:\/\/(?:www\.)?google\.com\/maps\?q=[^\s|]+/g, "")
+    .replace(/\s*\|\s*$/g, "").trim();
+}
+function itineraryUrlForOrder(o, r) {
+  const shared = mapsUrlFromText((o && o.address) + " " + (o && o.note));
+  if (shared) return shared.replace("google.com/maps?q=", "google.com/maps/dir/?api=1&destination=");
+  const dest = [addressWithoutMapsUrl(o && o.address), r && r.city, r && r.country]
+    .filter(Boolean).join(", ");
+  return "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(dest);
 }
 function restaurantCardHTML(r, featured) {
   const rating = ratingOf(r.id);
@@ -1145,7 +1203,7 @@ function boutiqueRestaurantCardHTML(r) {
     </span>
     <span class="boutique-body">
       <span class="boutique-name-row"><span class="boutique-name">${esc(r.name)}</span>${planBadge}</span>
-      <span class="boutique-place">${esc(r.quartier || "")}${r.quartier ? ", " : ""}${esc(r.city)}${r.description ? ` · ${esc(r.description)}` : ""}</span>
+      <span class="boutique-place">${esc(r.quartier || "")}${r.quartier ? ", " : ""}${esc(r.city)}${cleanRestaurantDescription(r.description) ? ` · ${esc(cleanRestaurantDescription(r.description))}` : ""}</span>
       ${(rating || (Number.isFinite(prep) && prep > 0)) ? `<span class="boutique-meta">
         ${rating ? `<span><span class="star">★ ${rating.avg}</span> <span class="muted">(${rating.count})</span></span>` : ""}
         ${Number.isFinite(prep) && prep > 0 ? `<span>◷ ${fr ? "Prêt en" : "Ready in"} ~${prep} min</span>` : ""}
@@ -1376,7 +1434,7 @@ function openShop(id, opts) {
         <p class="muted">${esc(r.quartier || "")}${r.quartier ? ", " : ""}${esc(r.city)}, ${esc(r.country)}</p>
         <button class="shop-hours-btn" data-shop-hours="${r.id}">🕐 ${esc(status.label)} · ${fr ? "Horaires" : "Hours"} ›</button>
         ${rating ? `<p class="small"><button class="shop-rating-btn" data-shop-reviews="${r.id}">★ ${rating.avg} (${rating.count} ${t("reviews").toLowerCase()}) ›</button></p>` : ""}
-        ${r.description ? `<p>${esc(r.description)}</p>` : ""}
+        ${cleanRestaurantDescription(r.description) ? `<p>${esc(cleanRestaurantDescription(r.description))}</p>` : ""}
       </div>
     </div>
     <div class="row-gap shop-actions">
@@ -1389,6 +1447,7 @@ function openShop(id, opts) {
       <button class="btn" data-shop-share="${r.id}">↗ ${fr ? "Partager" : "Share"}</button>
       <button class="btn" data-shop-hours="${r.id}">🕐 ${fr ? "Horaires" : "Hours"}</button>
     </div>
+    ${deliveryInfoHTML(r, fr)}
     <h3>${t("dishes")}${dishes.length ? ` · ${dishes.length}` : ""}</h3>
     ${categories.length > 2 ? `<div class="shop-cat-row" role="tablist">${categories.map((c) =>
       `<button class="sort-chip ${state.shopCategory === c ? "active" : ""}" data-shop-cat="${esc(c)}">${esc(c === "Tous" ? (fr ? "Tous" : "All") : c)}</button>`).join("")}</div>` : ""}
@@ -1458,6 +1517,7 @@ function openDish(id) {
     <p class="muted">${esc(r ? r.name : "")} · ${esc(d.category || "")}</p>
     ${rating ? `<p class="small"><span class="stars">★ ${rating.avg}</span> (${rating.count} ${t("reviews").toLowerCase()})</p>` : ""}
     ${r ? openBadge(r) : ""}
+    ${r ? deliveryInfoHTML(r, fr) : ""}
     ${d.description ? `<p style="margin-top:8px">${esc(d.description)}</p>` : ""}
     ${variants.length ? `<h3>${fr ? "Choisis" : "Choose"}</h3>
       <div class="variant-row">${variants.map((v, i) =>
@@ -1727,16 +1787,24 @@ function renderCart() {
         </div>`).join("")}
       </div>
 
+      <p class="cart-mode-title">${fr ? "Comment tu reçois ta commande ?" : "How do you get your order?"}</p>
       <div class="cart-mode" role="group" aria-label="${fr ? "Retrait ou livraison" : "Pickup or delivery"}">
-        <button class="${mode === "retrait" ? "active" : ""}"
-          data-cart-mode="${rid}:retrait">🏃 ${t("pickup")}</button>
-        <button class="${mode === "livraison" ? "active" : ""}"
+        <button class="${mode === "retrait" ? "active" : ""}" aria-pressed="${mode === "retrait"}"
+          data-cart-mode="${rid}:retrait">🏃 ${fr ? "Récupérer moi-même" : "Pick it up myself"}<small>${fr ? "Retrait · 0 FCFA" : "Pickup · 0 FCFA"}</small></button>
+        <button class="${mode === "livraison" ? "active" : ""}" aria-pressed="${mode === "livraison"}"
           data-cart-mode="${rid}:livraison" ${r.delivery_enabled ? "" : "disabled"}>
-          🛵 ${t("delivery")}${r.delivery_enabled
-            ? ` · ${Number(r.delivery_fee) > 0 ? fcfa(r.delivery_fee) : t("free")}`
-            : ` · ${fr ? "non proposée" : "not offered"}`}
+          🛵 ${t("delivery")}<small>${r.delivery_enabled
+            ? (deliveryFeeOf(r) > 0 ? `+${fcfa(deliveryFeeOf(r))}` : t("free"))
+            : (fr ? "non proposée" : "not offered")}</small>
         </button>
       </div>
+      ${r.delivery_enabled
+        ? `<p class="muted small cart-mode-note">${fr
+            ? "Le prix de livraison est fixé par le restaurant. Si tu appuies sur Récupérer moi-même, il disparaît du total."
+            : "The delivery price is set by the restaurant. Tap Pick it up myself and it leaves the total."}</p>`
+        : `<p class="cart-mode-note is-pickup-only">🏃 ${fr
+            ? "Ce restaurant ne propose pas la livraison : retrait seulement, 0 FCFA."
+            : "This restaurant does not offer delivery: pickup only, 0 FCFA."}</p>`}
 
       <div class="coupon-card cart-coupon">
         <div><strong>🎟️ ${t("coupons")}</strong><p>${t("couponsSoon")}</p></div>
@@ -1745,12 +1813,12 @@ function renderCart() {
 
       <div class="cart-summary">
         <div class="kv"><span>${t("subtotal")}</span><span>${fcfa(totals.subtotal)}</span></div>
-        <div class="kv"><span>${t("deliveryFee")}</span><span>${mode === "livraison"
-          ? (totals.deliveryFee > 0 ? fcfa(totals.deliveryFee) : t("free")) : "—"}</span></div>
-        <div class="kv total"><span>${t("total")}</span><span>${fcfa(totals.total)}</span></div>
+        <div class="kv"><span>${mode === "livraison" ? "🛵 " + t("deliveryFee") : "🏃 " + t("pickup")}</span><span>${mode === "livraison"
+          ? (totals.deliveryFee > 0 ? "+" + fcfa(totals.deliveryFee) : t("free")) : "0 FCFA"}</span></div>
+        <div class="kv total"><span>${t("total")} ${fr ? "à payer à la réception" : "to pay on receipt"}</span><span>${fcfa(totals.total)}</span></div>
         <p class="cart-pay-note">🛡️ ${fr
-          ? "Tu paies directement au restaurant, en retrait ou à la livraison. Zangora ne prend pas ton argent."
-          : "You pay the restaurant directly, on pickup or delivery. Zangora does not take your money."}</p>
+          ? "Tu paies directement au restaurant, produits" + (mode === "livraison" ? " + livraison" : "") + ", en retrait ou à la livraison. Zangora ne prend rien sur la livraison."
+          : "You pay the restaurant directly, items" + (mode === "livraison" ? " + delivery" : "") + ", on pickup or delivery. Zangora takes nothing from the delivery fee."}</p>
       </div>
 
       ${!status.open ? `<p class="cart-blocked-note">🔒 ${t("closedNoOrder")}
@@ -1838,8 +1906,9 @@ function openCheckout(restaurantId) {
   const r = restaurantById(restaurantId);
   const lines = cartGroups()[restaurantId] || [];
   if (!r || !lines.length) { renderCart(); return; }
-  const mode = cartModeFor(r);
-  const totals = cartGroupTotals(lines, r, mode);
+  let mode = cartModeFor(r);
+  let totals = cartGroupTotals(lines, r, mode);
+  let sharedPositionUrl = "";
   const status = openStatus(r);
   if (!status.open) { toast(t("closedNoOrder")); renderCart(); return; }
   const defaultCountry = COUNTRIES.find((c) => c.name === r.country) || COUNTRIES[0];
@@ -1849,18 +1918,37 @@ function openCheckout(restaurantId) {
   $("#formSheet").innerHTML = `
     <button class="sheet-close" data-close aria-label="×">×</button>
     <h2>${t("checkout")} — ${esc(r.name)}</h2>
-    <p class="muted">${mode === "livraison" ? "🛵 " + t("delivery") : "🏃 " + t("pickup")}
-      · ${fcfa(totals.total)} · ${t("payAtRestaurant")}</p>
+    <p class="muted"><span id="checkoutModeLabel">${mode === "livraison" ? "🛵 " + t("delivery") : "🏃 " + t("pickup")}</span>
+      · <span id="checkoutHeadTotal">${fcfa(totals.total)}</span> · ${t("payAtRestaurant")}</p>
     <p class="checkout-simple">${fr
-      ? "3 choses seulement : ton nom, ton WhatsApp" + (mode === "livraison" ? ", ton adresse" : "") + ". Puis appuie sur Confirmer."
-      : "Only 3 things: your name, your WhatsApp" + (mode === "livraison" ? ", your address" : "") + ". Then tap Confirm."}</p>
+      ? "Choisis d'abord : récupérer toi-même gratuitement, ou te faire livrer. Puis ton nom, ton WhatsApp" + (r.delivery_enabled ? " et ton adresse si c'est une livraison" : "") + ". Puis appuie sur Confirmer."
+      : "First choose: pick it up yourself for free, or get it delivered. Then your name, your WhatsApp" + (r.delivery_enabled ? " and your address for delivery" : "") + ". Then tap Confirm."}</p>
+    <div class="cart-mode checkout-mode" role="group" aria-label="${fr ? "Retrait ou livraison" : "Pickup or delivery"}">
+      <button type="button" class="${mode === "retrait" ? "active" : ""}" data-checkout-mode="retrait"
+        aria-pressed="${mode === "retrait"}">🏃 ${fr ? "Récupérer moi-même" : "Pick it up myself"}<small>${fr ? "Retrait · 0 FCFA" : "Pickup · 0 FCFA"}</small></button>
+      <button type="button" class="${mode === "livraison" ? "active" : ""}" data-checkout-mode="livraison"
+        aria-pressed="${mode === "livraison"}" ${r.delivery_enabled ? "" : "disabled"}>
+        🛵 ${t("delivery")}<small>${r.delivery_enabled
+          ? (deliveryFeeOf(r) > 0 ? "+" + fcfa(deliveryFeeOf(r)) : t("free"))
+          : (fr ? "non proposée" : "not offered")}</small></button>
+    </div>
+    ${r.delivery_enabled
+      ? `<p class="muted small cart-mode-note">${fr
+          ? "Le prix de livraison est fixé par le restaurant et ajouté au total seulement en livraison. Pas d'accord ? Appuie sur Récupérer moi-même, il disparaît du prix."
+          : "The delivery price is set by the restaurant and added only for delivery. Not happy with it? Tap Pick it up myself and it leaves the price."}</p>`
+      : `<p class="cart-mode-note is-pickup-only">🏃 ${fr
+          ? "Ce restaurant ne propose pas la livraison : retrait seulement, 0 FCFA."
+          : "This restaurant does not offer delivery: pickup only, 0 FCFA."}</p>`}
     <div class="cart-checkout-lines">
       ${lines.map(({ dish, qty, note }) => `<div class="kv">
         <span>${qty} × ${esc(dish.name)}${note ? `<br><small class="muted">📝 ${esc(note)}</small>` : ""}</span>
         <span>${fcfa(dish.price * qty)}</span></div>`).join("")}
-      <div class="kv"><span>${t("deliveryFee")}</span><span>${mode === "livraison"
-        ? (totals.deliveryFee > 0 ? fcfa(totals.deliveryFee) : t("free")) : "—"}</span></div>
-      <div class="kv total"><span>${t("total")}</span><span>${fcfa(totals.total)}</span></div>
+      <div class="kv"><span>${fr ? "Produits" : "Items"}</span><span>${fcfa(totals.subtotal)}</span></div>
+      <div class="kv"><span id="checkoutFeeLabel">${mode === "livraison" ? "🛵 " + t("deliveryFee") : "🏃 " + t("pickup")}</span>
+        <span id="checkoutFeeValue">${mode === "livraison"
+          ? (totals.deliveryFee > 0 ? "+" + fcfa(totals.deliveryFee) : t("free")) : "0 FCFA"}</span></div>
+      <div class="kv total"><span>${t("total")} ${fr ? "à payer à la réception" : "to pay on receipt"}</span>
+        <span id="checkoutTotalValue">${fcfa(totals.total)}</span></div>
     </div>
     <form id="checkoutForm" novalidate>
       <label>${t("yourName")} *
@@ -1877,23 +1965,84 @@ function openCheckout(restaurantId) {
             value="${esc(savedPhone.valid ? savedPhone.digits : "")}" placeholder="70 00 00 00">
         </span>
       </label>
-      ${mode === "livraison" ? `<label>${t("address")} *
-        <input name="address" required autocomplete="street-address" value="${esc(savedCustomer.address || "")}"
-          placeholder="${fr ? "Quartier, rue, repère…" : "Neighbourhood, street, landmark…"}">
-      </label>` : ""}
+      <div id="checkoutAddressBlock" ${mode === "livraison" ? "" : "hidden"}>
+        <label>${t("address")} *
+          <input name="address" autocomplete="street-address" value="${esc(addressWithoutMapsUrl(savedCustomer.address || ""))}"
+            placeholder="${fr ? "Ex. Benogo, près de la pharmacie, maison bleue" : "E.g. Benogo, near the pharmacy, blue house"}">
+        </label>
+        <p class="muted small">${fr
+          ? "Écris ton quartier et un repère facile. Le livreur suivra l'itinéraire sur la carte et t'appellera en arrivant."
+          : "Write your neighbourhood and an easy landmark. The rider will follow the map route and call you on arrival."}</p>
+        <button class="btn full" type="button" id="sharePositionBtn">📍 ${fr ? "Partager ma position" : "Share my location"}</button>
+        <p class="muted small" id="sharePositionStatus" aria-live="polite">${fr
+          ? "Optionnel, mais ça aide beaucoup le livreur à te trouver."
+          : "Optional, but it really helps the rider find you."}</p>
+      </div>
       <details class="checkout-note-details"><summary>${t("note")}</summary>
         <textarea name="note" rows="2" maxlength="300" aria-label="${t("note")}"
           placeholder="${fr ? "Ex. appelle-moi quand c'est prêt" : "E.g. call me when it is ready"}"></textarea>
       </details>
       <p class="form-error" id="checkoutError" role="alert" aria-live="polite" hidden></p>
-      <button class="btn primary full cart-order-btn" type="submit">
-        ${t("orderNow")} · ${fcfa(totals.total)}
+      <button class="btn primary full cart-order-btn" type="submit" id="checkoutSubmitBtn">
+        ✓ ${fr ? "Confirmer la commande" : "Confirm order"} · ${fcfa(totals.total)}
       </button>
       <p class="muted small cart-no-account">${fr
         ? "Sans compte. Garde le code ZG-XXXX après la commande pour suivre ton plat."
         : "No account needed. Keep the ZG-XXXX code after ordering to track your food."}</p>
     </form>`;
   $("#formModal").hidden = false;
+
+  const refreshCheckoutTotals = () => {
+    totals = cartGroupTotals(lines, r, mode);
+    $("#checkoutModeLabel").textContent = mode === "livraison" ? "🛵 " + t("delivery") : "🏃 " + t("pickup");
+    $("#checkoutHeadTotal").textContent = fcfa(totals.total);
+    $("#checkoutFeeLabel").textContent = mode === "livraison" ? "🛵 " + t("deliveryFee") : "🏃 " + t("pickup");
+    $("#checkoutFeeValue").textContent = mode === "livraison"
+      ? (totals.deliveryFee > 0 ? "+" + fcfa(totals.deliveryFee) : t("free")) : "0 FCFA";
+    $("#checkoutTotalValue").textContent = fcfa(totals.total);
+    $("#checkoutSubmitBtn").textContent =
+      "✓ " + (fr ? "Confirmer la commande" : "Confirm order") + " · " + fcfa(totals.total);
+    $("#checkoutAddressBlock").hidden = mode !== "livraison";
+    $$("#formSheet [data-checkout-mode]").forEach((b) => {
+      const active = b.dataset.checkoutMode === mode;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", String(active));
+    });
+  };
+  $$("#formSheet [data-checkout-mode]").forEach((b) => b.onclick = () => {
+    if (b.disabled) return;
+    mode = b.dataset.checkoutMode === "livraison" && r.delivery_enabled ? "livraison" : "retrait";
+    state.cartModes[r.id] = mode; saveCartModes();
+    refreshCheckoutTotals();
+    renderCart();
+  });
+  const shareBtn = $("#sharePositionBtn");
+  if (shareBtn) shareBtn.onclick = () => {
+    const statusEl = $("#sharePositionStatus");
+    if (!navigator.geolocation) {
+      statusEl.textContent = fr
+        ? "La position n'est pas disponible sur ce téléphone. Ton adresse écrite suffit, le livreur t'appellera."
+        : "Location is not available on this phone. Your written address is enough, the rider will call you.";
+      return;
+    }
+    shareBtn.disabled = true;
+    statusEl.textContent = fr ? "Recherche de ta position…" : "Finding your location…";
+    navigator.geolocation.getCurrentPosition((pos) => {
+      sharedPositionUrl = "https://www.google.com/maps?q=" +
+        pos.coords.latitude.toFixed(6) + "," + pos.coords.longitude.toFixed(6);
+      shareBtn.disabled = false;
+      shareBtn.textContent = "✓ " + (fr ? "Position partagée" : "Location shared");
+      statusEl.textContent = fr
+        ? "Position ajoutée à ta commande : le livreur ouvrira l'itinéraire directement vers toi."
+        : "Location added to your order: the rider will open directions straight to you.";
+    }, () => {
+      sharedPositionUrl = "";
+      shareBtn.disabled = false;
+      statusEl.textContent = fr
+        ? "Position refusée ou introuvable, ce n'est pas grave : ton adresse écrite suffit, le livreur t'appellera."
+        : "Location refused or not found, no problem: your written address is enough, the rider will call you.";
+    }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+  };
 
   $("#checkoutForm").onsubmit = async (e) => {
     e.preventDefault();
@@ -1902,6 +2051,9 @@ function openCheckout(restaurantId) {
     const name = String(f.get("name") || "").trim();
     const phone = normalizeCheckoutPhone(f.get("countryCode"), f.get("phone"));
     const address = String(f.get("address") || "").trim();
+    const fullAddress = mode === "livraison"
+      ? [address, sharedPositionUrl ? "📍 Position : " + sharedPositionUrl : ""].filter(Boolean).join(" | ")
+      : "";
     const errorBox = $("#checkoutError");
     const showError = (message, selector) => {
       errorBox.textContent = message;
@@ -1918,8 +2070,8 @@ function openCheckout(restaurantId) {
       return showError(fr ? "Vérifie ton numéro WhatsApp : il semble incomplet."
         : "Check your WhatsApp number: it looks incomplete.", "[name=phone]");
     if (mode === "livraison" && address.length < 5)
-      return showError(fr ? "Écris ton adresse de livraison avec un repère simple."
-        : "Write your delivery address with a simple landmark.", "[name=address]");
+      return showError(fr ? "Écris ton adresse de livraison : quartier + repère, par exemple « Benogo, près de la pharmacie ». Tu peux aussi partager ta position."
+        : "Write your delivery address: neighbourhood + landmark, e.g. “Benogo, near the pharmacy”. You can also share your location.", "[name=address]");
     if (!sb) { toast(t("configSoon")); return; }
     if (!openStatus(r).open) {
       showError(t("closedNoOrder"));
@@ -1946,7 +2098,7 @@ function openCheckout(restaurantId) {
         id: candidateId,
         restaurant_id: restaurantId, order_code: code,
         customer_name: name, customer_phone: phone.full,
-        mode, address: mode === "livraison" ? address : null,
+        mode, address: mode === "livraison" ? fullAddress : null,
         note: [String(f.get("note") || "").trim(),
           ...lines.filter((l) => l.note).map((l) => l.dish.name + " : " + l.note)]
           .filter(Boolean).join(" | ") || null,
@@ -1990,7 +2142,7 @@ function openCheckout(restaurantId) {
     saveCart(); saveCartModes(); updateCartBadge();
     saveJSON("zangora_customer", { name, phone: phone.full, address: mode === "livraison" ? address : (savedCustomer.address || "") });
     state.myOrders = state.myOrders.filter((o) => o.code !== code);
-    state.myOrders.unshift({ code, phone: phone.full, restaurant: r.name, restaurantId: r.id, restaurantPhone: r.whatsapp || "", mode, address: mode === "livraison" ? address : "", total: totals.total, status: "nouvelle", createdAt: new Date().toISOString() });
+    state.myOrders.unshift({ code, phone: phone.full, restaurant: r.name, restaurantId: r.id, restaurantPhone: r.whatsapp || "", mode, address: mode === "livraison" ? fullAddress : "", total: totals.total, status: "nouvelle", createdAt: new Date().toISOString() });
     state.orderStatuses[code] = "nouvelle";
     localStorage.setItem("zangora_my_orders", JSON.stringify(state.myOrders.slice(0, 30)));
     toast(fr ? "Commande envoyée au restaurant" : "Order sent to the restaurant");
@@ -2348,12 +2500,17 @@ function trackHTML(row, localOrder) {
   return `<div class="order-steps">${orderStepsHTML(row.status, fr, mode)}</div>
     <p class="order-next-hint">${orderNextHint(row.status, fr, mode)}</p>
     <p class="muted small order-mode-line">${livraison
-      ? "🛵 " + (fr ? "Livraison" : "Delivery") + (address ? " · 📍 " + esc(address) : "")
+      ? "🛵 " + (fr ? "Livraison" : "Delivery") +
+        (addressWithoutMapsUrl(address) ? " · 📍 " + esc(addressWithoutMapsUrl(address)) : "") +
+        (mapsUrlFromText(address) ? (fr ? " · position partagée ✓" : " · location shared ✓") : "")
       : "🏃 " + (fr ? "Retrait au restaurant : tu viens récupérer toi-même."
                     : "Pickup at the restaurant: you come and collect it yourself.")}</p>
     ${orderItemsHTML(row.items)}
-    ${row.delivery_fee ? `<div class="kv"><span>${t("deliveryFee")}</span><span>${fcfa(row.delivery_fee)}</span></div>` : ""}
-    <div class="kv total"><span>${t("total")}</span><span>${fcfa(row.total)}</span></div>
+    <div class="kv"><span>${livraison ? "🛵 " + t("deliveryFee") : "🏃 " + t("pickup")}</span>
+      <span>${livraison
+        ? (Number(row.delivery_fee) > 0 ? "+" + fcfa(row.delivery_fee) : t("free"))
+        : "0 FCFA"}</span></div>
+    <div class="kv total"><span>${t("total")} ${fr ? "à payer à la réception" : "to pay on receipt"}</span><span>${fcfa(row.total)}</span></div>
     ${confirmed ? `<p class="reception-thanks">✅ ${fr
       ? "Réception confirmée sur ce téléphone. Merci, bon appétit !"
       : "Receipt confirmed on this phone. Thank you, enjoy your meal!"}</p>` : ""}
@@ -3767,9 +3924,10 @@ async function askAssistant(question) {
               rated.map((d) => assistantDishLine(d) + ` · ★ ${dishRating(d).avg}`).join("\n"),
              buttons: [btn(L("Voir les plats", "See dishes"), "home")] };
   }
-  if (has("livraison ou retrait", "retrait ou livraison", "delivery or pickup", "pickup or delivery")) {
-    return { text: L("Les deux sont possibles selon le restaurant : en haut de l'accueil, choisis Retrait ou Livraison. En livraison, les frais sont fixés par le restaurant et affichés avant de commander. Tu paies directement le restaurant, à la réception.",
-                     "Both are possible depending on the restaurant: at the top of the home page, choose Pickup or Delivery. Delivery fees are set by the restaurant and shown before ordering. You pay the restaurant directly, on receipt."),
+  if (has("livraison", "delivery", "livrer", "deliver", "livreur", "rider", "position", "itineraire", "adresse", "address")
+      && has("prix", "combien", "gratuit", "payant", "frais", "comment", "ou", "retrait", "recuperer", "price", "how", "free", "fee", "pickup", "ou")) {
+    return { text: L("La livraison n'est pas gratuite automatiquement : c'est chaque restaurant qui fixe son prix, par exemple 500, 1 000 ou 1 500 FCFA, ou gratuite s'il le choisit. Dans le panier, tu choisis : Récupérer moi-même, 0 FCFA, ou Livraison, le prix du restaurant s'ajoute au total avant de confirmer. Pas d'accord avec le prix de livraison ? Appuie sur Récupérer moi-même, il disparaît du total. Si tu choisis la livraison, écris ton quartier et un repère, et partage ta position si tu peux : le livreur appuie sur Itinéraire, Google Maps le guide jusqu'à toi, il t'appelle en arrivant et tu paies produits + livraison à la réception. Zangora ne prend rien sur la livraison. Restaurant : règle ton prix dans Mon restaurant → Livraison.",
+                     "Delivery is not automatically free: each restaurant sets its own price, for example 500, 1,000 or 1,500 FCFA, or free if it chooses. In the cart you choose: Pick it up myself, 0 FCFA, or Delivery, the restaurant's price is added to the total before you confirm. Not happy with the delivery price? Tap Pick it up myself and it leaves the total. If you choose delivery, write your neighbourhood and a landmark, and share your location if you can: the rider taps Directions, Google Maps guides them to you, they call you on arrival and you pay items + delivery on receipt. Zangora takes nothing from the delivery fee. Restaurants: set your price in My restaurant → Delivery."),
              buttons: [discoverBtn] };
   }
   if (has("livraison", "delivery", "livrer", "deliver") && has("restaurant", "qui", "which", "ou")) {
@@ -3947,7 +4105,7 @@ function qrImgURL(r, size) {
     "&margin=8&data=" + encodeURIComponent(shopURL(r));
 }
 const ACC_ICONS = {
-  profil: "🏪", lien: "🔗", plats: "🍴", commandes: "🧾", horaires: "🕐",
+  profil: "🏪", lien: "🔗", plats: "🍴", commandes: "🧾", livraison: "🛵", horaires: "🕐",
   qr: "▣", stats: "📊", equipe: "👥", offre: "👑", parametres: "⚙️", aide: "🛟"
 };
 function accSection(id, title, sub, body, open, badge) {
@@ -4042,9 +4200,7 @@ async function renderRestaurant() {
         <label>WhatsApp<input name="whatsapp" value="${esc(r.whatsapp || "")}" inputmode="tel"></label>
         <label>${t("city")}<input name="city" value="${esc(r.city)}" required></label>
         ${quartierFieldHTML(r.quartier || "", fr)}
-        <label>Description<textarea name="description" rows="2">${esc(r.description || "")}</textarea></label>
-        <label>${fr ? "Frais de livraison (FCFA)" : "Delivery fee (FCFA)"}
-          <input name="delivery_fee" type="number" min="0" step="50" value="${r.delivery_fee || 0}"></label>
+        <label>Description<textarea name="description" rows="2">${esc(cleanRestaurantDescription(r.description))}</textarea></label>
         <button class="btn primary full" type="submit">${fr ? "Enregistrer" : "Save"}</button>
       </form>`, !(state.focusRestaurantOrders || state.ordersToTreatCount > 0))}
 
@@ -4098,6 +4254,41 @@ async function renderRestaurant() {
       <div id="restaurantOrders" style="margin-top:12px"><p class="muted">…</p></div>`,
       Boolean(state.focusRestaurantOrders || state.ordersToTreatCount > 0),
       state.newOrdersCount || "")}
+
+    ${accSection("livraison", fr ? "Livraison" : "Delivery",
+      r.delivery_enabled
+        ? (deliveryFeeOf(r) > 0
+            ? (fr ? "Activée · " + fcfa(deliveryFeeOf(r)) + " par commande" : "On · " + fcfa(deliveryFeeOf(r)) + " per order")
+            : (fr ? "Activée · livraison gratuite" : "On · free delivery"))
+        : (fr ? "Désactivée · retrait seulement" : "Off · pickup only"), `
+      <p class="muted small">${fr
+        ? "C'est toi qui fixes ton prix de livraison. Il s'ajoute au total seulement si le client choisit Livraison ; s'il choisit Récupérer moi-même, il paie 0 FCFA de livraison. Zangora ne prend rien sur la livraison : le client te paie produits + livraison à la réception."
+        : "You set your own delivery price. It is added to the total only if the customer chooses Delivery; if they pick it up themselves, delivery is 0 FCFA. Zangora takes nothing from the delivery fee: the customer pays you items + delivery on receipt."}</p>
+      <form id="deliveryForm">
+        <div class="kv"><span>🛵 ${fr ? "Je propose la livraison" : "I offer delivery"}</span>
+          <span class="switch"><input type="checkbox" name="delivery_enabled" id="deliveryEnabledToggle" ${r.delivery_enabled ? "checked" : ""}><i></i></span></div>
+        <div id="deliverySettings" ${r.delivery_enabled ? "" : "hidden"}>
+          <label>${fr ? "Mon prix de livraison (FCFA par commande)" : "My delivery price (FCFA per order)"}
+            <input name="delivery_fee" id="deliveryFeeInput" type="number" min="0" step="50" inputmode="numeric" value="${deliveryFeeOf(r)}"></label>
+          <div class="delivery-fee-chips" role="group" aria-label="${fr ? "Prix rapides" : "Quick prices"}">
+            ${[0, 500, 1000, 1500].map((v) => `<button type="button" class="sort-chip ${deliveryFeeOf(r) === v ? "active" : ""}" data-delivery-fee="${v}">${v === 0 ? (fr ? "Gratuite · 0" : "Free · 0") : fcfa(v)}</button>`).join("")}
+          </div>
+          <p class="muted small" id="deliveryPreview"></p>
+          <label>${fr ? "Quartiers que je livre (optionnel)" : "Areas I deliver to (optional)"}
+            <textarea name="delivery_zones" rows="2" maxlength="300"
+              placeholder="${fr ? "Ex. Benogo, Saaba, Zone 1, Karpala…" : "E.g. Benogo, Saaba, Zone 1, Karpala…"}">${esc(deliveryZonesOf(r))}</textarea></label>
+        </div>
+        <p class="muted small" id="deliveryOffNote" ${r.delivery_enabled ? "hidden" : ""}>${fr
+          ? "Livraison désactivée : les clients verront « Retrait seulement » et viendront récupérer leur commande, sans frais."
+          : "Delivery off: customers will see “Pickup only” and come to collect their order, with no fee."}</p>
+        <button class="btn primary full" type="submit">${fr ? "Enregistrer la livraison" : "Save delivery settings"}</button>
+      </form>
+      <div class="delivery-how">
+        <strong>${fr ? "Comment le livreur trouve le client ?" : "How does the rider find the customer?"}</strong>
+        <p class="muted small">${fr
+          ? "Le client écrit son quartier et un repère, et peut partager sa position. Dans Commandes du jour, appuie sur 🧭 Itinéraire : Google Maps s'ouvre vers le client. Appelle-le en arrivant, il te paie produits + livraison."
+          : "The customer writes their neighbourhood and a landmark, and can share their location. In Today's orders, tap 🧭 Directions: Google Maps opens towards the customer. Call them on arrival; they pay you items + delivery."}</p>
+      </div>`)}
 
     ${accSection("horaires", fr ? "Horaires d'ouverture" : "Opening hours",
       openInfo.label, `
@@ -4207,7 +4398,7 @@ function bindRestaurant(r, fr) {
   const setTop = $("#restSettingsTop");
   if (setTop) setTop.onclick = () => openAccSection("parametres");
   if (state.restView === "cuisinier") {
-    ["profil", "lien", "horaires", "qr", "stats", "equipe", "offre", "parametres"]
+    ["profil", "lien", "livraison", "horaires", "qr", "stats", "equipe", "offre", "parametres"]
       .forEach((id) => {
         const el = document.querySelector(`#restaurantContent [data-acc="${id}"]`);
         if (el) el.hidden = true;
@@ -4243,8 +4434,8 @@ function bindRestaurant(r, fr) {
     const f = new FormData(e.target);
     const { error } = await sb.from("restaurants").update({
       name: f.get("name"), whatsapp: f.get("whatsapp"), city: f.get("city"),
-      quartier: f.get("quartier") || null, description: f.get("description") || null,
-      delivery_fee: Number(f.get("delivery_fee") || 0)
+      quartier: f.get("quartier") || null,
+      description: withDeliveryZones(f.get("description"), deliveryZonesOf(r))
     }).eq("id", r.id);
     if (error) { toast(error.message); return; }
     toast(fr ? "Enregistré" : "Saved");
@@ -4274,6 +4465,49 @@ function bindRestaurant(r, fr) {
       if (!error && target) await deleteDishVideoFile(target.video_url);
       await loadData(); await refreshSession(); renderRestaurant();
     });
+  const deliveryForm = $("#deliveryForm");
+  if (deliveryForm) {
+    const feeInput = $("#deliveryFeeInput");
+    const preview = $("#deliveryPreview");
+    const updateDeliveryPreview = () => {
+      const fee = Math.max(0, Number(feeInput.value) || 0);
+      $$("#deliveryForm [data-delivery-fee]").forEach((b) =>
+        b.classList.toggle("active", Number(b.dataset.deliveryFee) === fee));
+      preview.textContent = fee > 0
+        ? (fr ? "Le client verra : Livraison +" + fcfa(fee) + " dans son total, ou Récupérer moi-même 0 FCFA."
+              : "Customers will see: Delivery +" + fcfa(fee) + " in their total, or Pick it up myself 0 FCFA.")
+        : (fr ? "Le client verra : Livraison gratuite. Tu ne gagnes rien sur la livraison."
+              : "Customers will see: Free delivery. You earn nothing on delivery.");
+    };
+    $$("#deliveryForm [data-delivery-fee]").forEach((b) => b.onclick = () => {
+      feeInput.value = b.dataset.deliveryFee; updateDeliveryPreview();
+    });
+    feeInput.oninput = updateDeliveryPreview;
+    updateDeliveryPreview();
+    const enabledToggle = $("#deliveryEnabledToggle");
+    enabledToggle.onchange = () => {
+      $("#deliverySettings").hidden = !enabledToggle.checked;
+      $("#deliveryOffNote").hidden = enabledToggle.checked;
+    };
+    deliveryForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const enabled = f.get("delivery_enabled") === "on";
+      const fee = Math.max(0, Math.floor(Number(f.get("delivery_fee")) || 0));
+      const { error } = await sb.from("restaurants").update({
+        delivery_enabled: enabled,
+        delivery_fee: fee,
+        description: withDeliveryZones(cleanRestaurantDescription(r.description), f.get("delivery_zones"))
+      }).eq("id", r.id);
+      if (error) { toast(error.message); return; }
+      toast(fr
+        ? (enabled ? "Livraison enregistrée : " + (fee > 0 ? fcfa(fee) + " par commande" : "gratuite")
+                   : "Livraison désactivée : retrait seulement")
+        : (enabled ? "Delivery saved" : "Delivery off: pickup only"));
+      await loadData(); await refreshSession(); renderRestaurant();
+      openAccSection("livraison");
+    };
+  }
   $("#soundToggle").onchange = (e) => {
     state.soundOn = e.target.checked;
     localStorage.setItem("zangora_sound", state.soundOn ? "on" : "off");
@@ -4790,12 +5024,20 @@ async function loadRestaurantOrders(r) {
       ${(o.order_items || []).length
         ? orderItemsHTML(o.order_items)
         : `<p class="muted small">${fr ? "Plats non détaillés pour cette commande." : "Dishes not detailed for this order."}</p>`}
-      <div class="kv total"><span>${t("total")} ${fr ? "à recevoir" : "to receive"}</span><span>${fcfa(o.total)}</span></div>
-      ${o.address ? `<p class="rest-order-address">📍 ${esc(o.address)}</p>` : ""}
+      <div class="kv"><span>${fr ? "Produits" : "Items"}</span><span>${fcfa(o.subtotal != null ? o.subtotal : (o.total - (Number(o.delivery_fee) || 0)))}</span></div>
+      <div class="kv"><span>${o.mode === "livraison" ? "🛵 " + t("deliveryFee") : "🏃 " + t("pickup")}</span>
+        <span>${o.mode === "livraison"
+          ? (Number(o.delivery_fee) > 0 ? "+" + fcfa(o.delivery_fee) : t("free"))
+          : "0 FCFA"}</span></div>
+      <div class="kv total rest-order-total"><span>${t("total")} ${fr ? "à recevoir à la réception" : "to receive on delivery"}</span><span>${fcfa(o.total)}</span></div>
+      ${o.mode === "livraison" && addressWithoutMapsUrl(o.address)
+        ? `<p class="rest-order-address">📍 ${esc(addressWithoutMapsUrl(o.address))}${mapsUrlFromText(o.address) ? (fr ? " · position partagée ✓" : " · location shared ✓") : ""}</p>` : ""}
       ${o.note ? `<p class="muted small">📝 ${esc(o.note)}</p>` : ""}
       ${nextStatusButton(o, fr)}
       <div class="row-gap rest-order-actions">
-        <a class="btn small-btn" href="tel:${esc(phoneDigits)}">📞 ${esc(o.customer_phone || "")}</a>
+        ${o.mode === "livraison" ? `<a class="btn small-btn primary" target="_blank" rel="noopener"
+          href="${esc(itineraryUrlForOrder(o, r))}">🧭 ${fr ? "Itinéraire" : "Directions"}</a>` : ""}
+        <a class="btn small-btn" href="tel:${esc(phoneDigits)}">📞 ${fr ? "Appeler le client" : "Call the customer"} ${esc(o.customer_phone || "")}</a>
         ${waDigits ? `<a class="btn small-btn" target="_blank" rel="noopener"
           href="https://wa.me/${esc(waDigits)}?text=${encodeURIComponent((fr ? "Bonjour, c'est " : "Hello, this is ") + r.name + (fr ? " pour ta commande " : " about your order ") + o.order_code)}">💬 WhatsApp</a>` : ""}
         ${["nouvelle", "acceptee", "en_preparation"].includes(o.status)
@@ -5466,6 +5708,10 @@ const FAQ = {
      "On commande directement dans Zangora, pour tous les restaurants, même ceux en offre gratuite : choisis un plat, ajoute-le au panier, appuie sur Commander, écris ton nom, ton numéro WhatsApp et ton adresse si c'est une livraison. Tu reçois un code ZG-XXXX et tu paies le restaurant à la réception."],
     ["Comment scanner le QR code d'un restaurant ?",
      "Appuie sur le bouton vert Scanner en bas, pointe la caméra vers le QR code sur la table ou l'affiche du restaurant. Sa boutique s'ouvre directement."],
+    ["La livraison est-elle gratuite ? Comment le livreur me trouve ?",
+     "Non, pas automatiquement : chaque restaurant fixe son prix de livraison, par exemple 500, 1 000 ou 1 500 FCFA, ou gratuite s'il le choisit. Dans le panier, choisis Récupérer moi-même (0 FCFA) ou Livraison (le prix du restaurant s'ajoute au total avant de confirmer). Si le prix ne te convient pas, appuie sur Récupérer moi-même, la livraison disparaît du total. En livraison, écris ton quartier et un repère, et partage ta position si tu peux : le livreur appuie sur Itinéraire, Google Maps le guide jusqu'à toi, il t'appelle en arrivant, et tu paies produits + livraison à la réception. Zangora ne prend rien sur la livraison."],
+    ["Je suis un restaurant, comment régler mon prix de livraison ?",
+     "Mon restaurant → section Livraison : active ou désactive la livraison, écris ton prix en FCFA (boutons rapides 500, 1 000, 1 500, ou 0 pour gratuite), ajoute les quartiers que tu livres, puis Enregistrer. Les clients voient ton prix avant de confirmer. Dans Commandes du jour, le bouton Itinéraire ouvre Google Maps vers le client, et le total à recevoir affiche produits + livraison."],
     ["Comment suivre ma commande ?",
      "Après la commande, garde ton code (ex. ZG-8K2P). Dans « Mes commandes », tu vois l'avancement selon ton choix. Retrait : reçue, confirmée, prête à récupérer, récupérée. Livraison : reçue, confirmée, en livraison, livrée. La préparation n'est jamais obligatoire. Quand tu as ta commande, appuie sur « Confirmer la réception »."],
     ["Je suis un restaurant, comment commencer ?",
@@ -5488,6 +5734,10 @@ const FAQ = {
      "You order directly in Zangora, from every restaurant, even those on the free plan: pick a dish, add it to the cart, tap Order, write your name, your WhatsApp number and your address for delivery. You get a ZG-XXXX code and pay the restaurant on receipt."],
     ["How do I scan a restaurant QR code?",
      "Tap the green Scan button at the bottom and point the camera at the QR code on the table or the restaurant poster. Its shop opens right away."],
+    ["Is delivery free? How does the rider find me?",
+     "No, not automatically: each restaurant sets its own delivery price, for example 500, 1,000 or 1,500 FCFA, or free if it chooses. In the cart, choose Pick it up myself (0 FCFA) or Delivery (the restaurant's price is added to the total before you confirm). If the price does not suit you, tap Pick it up myself and delivery leaves the total. For delivery, write your neighbourhood and a landmark, and share your location if you can: the rider taps Directions, Google Maps guides them to you, they call you on arrival, and you pay items + delivery on receipt. Zangora takes nothing from the delivery fee."],
+    ["I run a restaurant, how do I set my delivery price?",
+     "My restaurant → Delivery section: switch delivery on or off, enter your price in FCFA (quick buttons 500, 1,000, 1,500, or 0 for free), add the areas you deliver to, then Save. Customers see your price before confirming. In Today's orders, the Directions button opens Google Maps towards the customer, and the total to receive shows items + delivery."],
     ["How do I track my order?",
      "Keep your code after ordering (e.g. ZG-8K2P). In “My orders” you see the progress for your choice. Pickup: received, confirmed, ready for pickup, picked up. Delivery: received, confirmed, out for delivery, delivered. Preparation is never compulsory. When you have your order, tap “Confirm receipt”."],
     ["I run a restaurant, how do I start?",

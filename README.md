@@ -122,6 +122,26 @@ dans Cloudflare Pages → **Custom domains**, sans refaire le site.
    code par exemple ZG-AB12 et numéro local par exemple 70 00 00 00,
    sans +226, ça doit retrouver la commande.
 
+## Livraison : prix du restaurant, position, itinéraire
+
+La livraison n'est pas gratuite automatiquement : chaque restaurant
+fixe son prix dans **Mon restaurant → Livraison** (activer/désactiver,
+prix en FCFA avec boutons rapides 500 / 1 000 / 1 500 ou 0 pour
+gratuite, quartiers livrés en texte libre). Aucun SQL à exécuter :
+le prix vit dans `restaurants.delivery_fee`, l'activation dans
+`delivery_enabled`, les quartiers dans la description existante.
+
+Côté client, dans le panier et avant de confirmer : **Récupérer
+moi-même 0 FCFA** ou **Livraison + prix du restaurant**, total
+recalculé immédiatement. Pas d'accord avec le prix de livraison ?
+Le client appuie sur Récupérer moi-même et la livraison disparaît
+du total. En livraison, adresse écrite obligatoire (quartier +
+repère) et bouton **Partager ma position** optionnel : le lien
+Google Maps part dans l'adresse de la commande. Côté restaurant,
+dans Commandes du jour, bouton **🧭 Itinéraire** vers le client,
+Appeler, WhatsApp, et total à recevoir = produits + livraison,
+payé à la réception. Zangora ne prend rien sur la livraison.
+
 ## Suivi tolérant (une fois, dans Supabase)
 
 Le site essaie déjà les variantes du numéro, donc le suivi marche

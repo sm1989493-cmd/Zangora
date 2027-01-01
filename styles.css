@@ -1518,3 +1518,33 @@ body.quartier-locked{overflow:hidden}
   .rest-order-address{background:#f7f7f7;color:#262626}
 }
 @media(prefers-reduced-motion:reduce){.order-alert{animation:none}}
+
+/* ---------- Livraison : prix du restaurant, choix client, itinéraire ---------- */
+.delivery-info{display:flex;flex-direction:column;gap:3px;margin:12px 0;padding:12px 14px;
+  border:1px solid #cdeedd;border-radius:16px;background:#f2fbf6;color:#173d2c;font-size:13.5px;line-height:1.5}
+.delivery-info strong{font-size:15px;color:#087a50}
+.delivery-info.is-pickup-only{border-color:#ffe1c2;background:#fff8f1;color:#5c3a12}
+.delivery-info.is-pickup-only strong{color:#9a4300}
+.cart-mode-title{margin:16px 0 0;font-weight:650;color:#333;font-size:14.5px}
+.cart-mode button small{display:block;margin-top:3px;font-size:12.5px;font-weight:700;color:inherit;opacity:.85}
+.cart-mode-note{margin:9px 0 0;line-height:1.5}
+.cart-mode-note.is-pickup-only{padding:11px 13px;border-radius:14px;background:#fff4e8;color:#8a4b00;font-size:13px}
+.checkout-mode{margin-top:10px}
+#sharePositionBtn{margin-top:8px}
+#sharePositionStatus{margin-top:7px;line-height:1.5}
+.delivery-fee-chips{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 8px}
+.delivery-how{margin-top:14px;padding:12px 14px;border:1px solid #e8f3ec;border-radius:16px;background:#f7fcf9}
+.delivery-how p{margin-top:4px;line-height:1.55}
+.rest-order-total span:last-child{color:var(--red);font-size:19px;font-weight:800}
+.rest-order-address{margin:8px 0 0;padding:10px 12px;border-radius:13px;background:#f2fbf6;
+  color:#173d2c;font-size:13.5px;line-height:1.5;word-break:break-word}
+@media (prefers-color-scheme:dark){
+  .delivery-info{background:#10251b;border-color:#1d4a34;color:#d7f2e3}
+  .delivery-info strong{color:#4ade9e}
+  .delivery-info.is-pickup-only{background:#2a1d0e;border-color:#5c3a12;color:#ffe1c2}
+  .delivery-info.is-pickup-only strong{color:#ffb26b}
+  .cart-mode-title{color:#f2f2f2}
+  .cart-mode-note.is-pickup-only{background:#2a1d0e;color:#ffb26b}
+  .delivery-how{background:#10251b;border-color:#1d4a34}
+  .rest-order-address{background:#10251b;color:#d7f2e3}
+}
