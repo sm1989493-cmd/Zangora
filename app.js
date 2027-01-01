@@ -2049,6 +2049,75 @@ async function refreshSession() {
 const isAdmin = () => Boolean(state.user && CFG.ADMIN_EMAIL &&
   state.user.email && state.user.email.toLowerCase() === CFG.ADMIN_EMAIL.toLowerCase());
 
+
+/* Entrée restaurant unique : aucun bouton mort, dans les 3 cas.
+   Visiteur -> inscription Google/email ; connecté sans restaurant
+   (y compris Aziz l'administrateur) -> suite d'inscription ;
+   avec restaurant -> son compte restaurant en accordéon. */
+function openRestaurantFlow() {
+  if (state.myRestaurant) { showView("restaurant"); return; }
+  if (state.user) {
+    $("#authModal").hidden = false;
+    renderRestaurantForm(`<button class="sheet-close" data-close aria-label="×">×</button>
+      <div style="text-align:center">${logoSVG(58)}<h2>${t("welcome")}</h2></div>`,
+      state.lang !== "en");
+    return;
+  }
+  openAuth("signup");
+}
+
+/* Première visite : feuille de bienvenue douce, une seule fois. */
+const WELCOME_KEY = "zangora_welcome_seen_at";
+function maybeShowWelcome() {
+  if (state.user || state.myRestaurant) return;
+  if (new URLSearchParams(window.location.search).get("r")) return;
+  let seenAt = 0;
+  try { seenAt = Number(localStorage.getItem(WELCOME_KEY) || 0); } catch (e) {}
+  if (seenAt && Date.now() - seenAt < 7 * 24 * 3600 * 1000) return;
+  let shown = false;
+  const show = () => {
+    if (shown || state.user) return;
+    shown = true;
+    window.removeEventListener("scroll", onScroll);
+    openWelcomeSheet();
+  };
+  const onScroll = () => { if (window.scrollY > 240) show(); };
+  window.addEventListener("scroll", onScroll, { passive: true });
+  setTimeout(show, 3500);
+}
+function closeWelcome() {
+  try { localStorage.setItem(WELCOME_KEY, String(Date.now())); } catch (e) {}
+  const m = $("#welcomeModal"); if (m) m.hidden = true;
+}
+function openWelcomeSheet() {
+  const fr = state.lang !== "en";
+  let modal = $("#welcomeModal");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "welcomeModal"; modal.className = "modal welcome-modal";
+    modal.innerHTML = `<div class="modal-sheet welcome-sheet" role="dialog" aria-modal="true"></div>`;
+    document.body.appendChild(modal);
+    modal.addEventListener("click", (e) => { if (e.target === modal) closeWelcome(); });
+  }
+  modal.querySelector(".welcome-sheet").innerHTML = `
+    <button class="sheet-close" id="welcomeClose" aria-label="×">×</button>
+    <div class="welcome-logo">${logoSVG(64)}</div>
+    <h2>${fr ? "Bienvenue sur Zangora" : "Welcome to Zangora"}</h2>
+    <p class="muted">${fr
+      ? "Tous les goûts, les meilleurs prix. Tu peux commander sans compte, et si tu as un restaurant, c'est gratuit jusqu'au " + FREE_UNTIL + "."
+      : "Every taste, the best prices. You can order with no account, and restaurants join free until March 31, 2027."}</p>
+    <button class="btn primary full" id="welcomeSignup">${fr ? "S'inscrire gratuitement" : "Sign up for free"}</button>
+    <button class="btn full" id="welcomeLogin">${fr ? "Se connecter" : "Log in"}</button>
+    <button class="btn green full" id="welcomeRestaurant">🏪 ${fr ? "Je suis un restaurant" : "I run a restaurant"}</button>
+    <button class="link-btn welcome-later" id="welcomeLater">${fr ? "Plus tard" : "Later"}</button>`;
+  modal.hidden = false;
+  $("#welcomeClose").onclick = closeWelcome;
+  $("#welcomeLater").onclick = closeWelcome;
+  $("#welcomeSignup").onclick = () => { closeWelcome(); openAuth("signup"); };
+  $("#welcomeLogin").onclick = () => { closeWelcome(); openAuth("login"); };
+  $("#welcomeRestaurant").onclick = () => { closeWelcome(); openRestaurantFlow(); };
+}
+
 function openAuth(mode) {
   if (!sb) { toast(t("configSoon")); return; }
   const fr = state.lang !== "en";
@@ -2186,12 +2255,10 @@ function defaultHours() {
 async function afterAuth() {
   await refreshSession();
   $("#authModal").hidden = true;
-  if (state.user && !state.myRestaurant && !isAdmin()) {
-    // Connecté (Google ou email) sans restaurant : on finit l'inscription.
-    openAuth("signup");
-    renderRestaurantForm(`<button class="sheet-close" data-close aria-label="×">×</button>
-      <div style="text-align:center">${logoSVG(58)}<h2>${t("welcome")}</h2></div>`,
-      state.lang !== "en");
+  if (state.user && !state.myRestaurant) {
+    // Connecté (Google ou email) sans restaurant, administrateur compris :
+    // on finit l'inscription restaurant au lieu de ne rien faire.
+    openRestaurantFlow();
     return;
   }
   showView(state.myRestaurant ? "restaurant" : "account");
@@ -2296,6 +2363,12 @@ function renderAccount() {
       <span>${label}</span><span class="m-arrow">›</span></button>`;
 
   const restaurantCard = state.myRestaurant ? `
+    <button class="acc-my-restaurant-card" data-nav-go="restaurant">
+      <span class="acc-restaurant-icon" aria-hidden="true">🏪</span>
+      <span><strong>${fr ? "Mon restaurant" : "My restaurant"}</strong>
+      <small>${esc(state.myRestaurant.name)} · ${fr ? "commandes, plats, horaires, QR code" : "orders, dishes, hours, QR code"}</small></span>
+      <span class="acc-card-arrow" aria-hidden="true">›</span>
+    </button>
     <div class="acc-dishes-row">
       <button class="acc-dishes-card" data-action="my-dishes">
         <span class="acc-dishes-icon" aria-hidden="true">🍴</span>
@@ -2991,9 +3064,15 @@ function qrImgURL(r, size) {
   return "https://api.qrserver.com/v1/create-qr-code/?size=" + (size || 420) + "x" + (size || 420) +
     "&margin=8&data=" + encodeURIComponent(shopURL(r));
 }
-function accSection(id, title, sub, body, open) {
+const ACC_ICONS = {
+  profil: "🏪", lien: "🔗", plats: "🍴", commandes: "🧾", horaires: "🕐",
+  qr: "▣", stats: "📊", equipe: "👥", offre: "👑", parametres: "⚙️", aide: "🛟"
+};
+function accSection(id, title, sub, body, open, badge) {
   return `<div class="acc ${open ? "open" : ""}" data-acc="${id}">
-    <button class="acc-head"><span>${title}${sub ? `<small>${sub}</small>` : ""}</span>
+    <button class="acc-head"><span class="acc-head-icon" aria-hidden="true">${ACC_ICONS[id] || "•"}</span>
+    <span class="acc-head-copy">${title}${sub ? `<small>${sub}</small>` : ""}</span>
+    ${badge ? `<em class="acc-badge">${badge}</em>` : ""}
     <span class="acc-arrow">⌄</span></button>
     <div class="acc-body"><div class="acc-inner">${body}</div></div></div>`;
 }
@@ -3004,7 +3083,7 @@ async function renderRestaurant() {
     $("#restaurantContent").innerHTML = `<div class="empty">
       <span class="empty-icon">🍽️</span>${fr ? "Tu n'as pas encore de restaurant." : "You have no restaurant yet."}
       <br><br><button class="btn primary" id="createRestBtn">${t("createRestaurant")}</button></div>`;
-    $("#createRestBtn").onclick = () => state.user ? afterAuth() : openAuth("signup");
+    $("#createRestBtn").onclick = () => openRestaurantFlow();
     return;
   }
   const plan = PLANS[r.plan] || PLANS.essentiel;
@@ -3021,25 +3100,60 @@ async function renderRestaurant() {
   };
   const hours = r.hours && Object.keys(r.hours).length ? r.hours : defaultHours();
 
+  const cookView = state.restView === "cuisinier";
+  const openInfo = openStatus(r);
   $("#restaurantContent").innerHTML = `
-    <div class="profile-head">
+    <div class="rest-topbar">
+      <button class="link-btn rest-back" data-nav-go="account">← ${fr ? "Mon compte" : "My account"}</button>
+      <div class="rest-top-actions">
+        <button type="button" id="restLangTop" aria-label="${t("language")}">🌐<small>${state.lang.toUpperCase()}</small></button>
+        <button type="button" id="restSettingsTop" aria-label="${t("settings")}">⚙️</button>
+        <button type="button" data-info="notifications" aria-label="Notifications">🔔</button>
+      </div>
+    </div>
+    <div class="rest-view-row">
+      <span class="muted small">${fr ? "Vue :" : "View:"}</span>
+      <div class="mode-toggle rest-view-toggle" role="tablist">
+        <button class="mode-btn ${cookView ? "" : "active"}" data-rest-view="gerant">${fr ? "Gérant" : "Manager"}</button>
+        <button class="mode-btn ${cookView ? "active" : ""}" data-rest-view="cuisinier">${fr ? "Cuisinier" : "Cook"}</button>
+      </div>
+    </div>
+    ${cookView ? `<p class="muted small rest-cook-note">${fr
+      ? "Vue cuisinier simplifiée sur ce même compte : commandes du jour et plats. Les membres d'équipe séparés arrivent avec l'offre équipe."
+      : "Simplified cook view on this same account: today's orders and dishes. Separate team members come with the team plan."}</p>` : ""}
+    <div class="profile-head rest-profile">
       ${avatarHTML(r, true)}
-      <div><h2>${esc(r.name)}</h2>
-        <p class="muted">${esc(r.quartier || "")}${r.quartier ? ", " : ""}${esc(r.city)}</p>
-        ${openBadge(r)} <span class="plan-badge">${plan.name}</span>
+      <div><h2>${esc(r.name)} <span class="plan-badge">${plan.name}</span></h2>
+        <p class="muted">${esc(r.quartier || "")}${r.quartier ? ", " : ""}${esc(r.city)} · ${esc(openInfo.label)}</p>
         ${r.plan_status === "en_attente" ? `<p class="muted small">${fr
           ? "Offre en attente de validation par le patron de Zangora."
           : "Plan waiting for approval by the Zangora owner."}</p>` : ""}
       </div>
     </div>
-    <div class="big-dishes-btn">
-      <button class="btn primary" id="bigMyDishes">🍛 ${fr ? "Mes plats publiés" : "My published dishes"} · ${dishes.length}</button>
-      <button class="btn" data-shop="${r.id}">🏪 ${t("myShop")}</button>
+    <p class="muted small rest-photo-hint">${fr
+      ? "Touche le + sur ta photo pour ajouter ou changer la photo de profil de ton restaurant."
+      : "Tap the + on your photo to add or change your restaurant profile photo."}</p>
+    <div class="rest-kv-card">
+      <div class="kv"><span class="muted">${fr ? "Ville et quartier" : "City and area"}</span>
+        <strong>${esc(r.quartier || "")}${r.quartier ? ", " : ""}${esc(r.city)}</strong></div>
+      <div class="kv"><span class="muted">${fr ? "Téléphone" : "Phone"}</span>
+        <strong>${esc(r.whatsapp || "—")}</strong></div>
+    </div>
+    <div class="acc-dishes-row rest-big-row">
+      <button class="acc-dishes-card" id="bigMyDishes">
+        <span class="acc-dishes-icon" aria-hidden="true">🍴</span>
+        <span class="acc-dishes-copy"><strong>${fr ? "Mes plats publiés" : "My published dishes"} · ${dishes.filter((d) => d.is_published).length}</strong>
+        <small>${fr ? "Entrer voir tes plats comme le client les voit" : "See your dishes as customers see them"}</small></span>
+        <span class="acc-card-arrow" aria-hidden="true">›</span>
+      </button>
+      <button class="acc-shop-card" data-shop="${r.id}">
+        <span aria-hidden="true">🏪</span><strong>${t("myShop")}</strong>
+      </button>
     </div>
     <input type="file" id="profilePhotoInput" accept="image/*" hidden>
 
     ${accSection("profil", fr ? "Profil" : "Profile",
-      fr ? "Photo, nom, WhatsApp, ville" : "Photo, name, WhatsApp, city", `
+      fr ? "Photo, nom, WhatsApp, ville et quartier" : "Photo, name, WhatsApp, city and area", `
       <form id="profileForm">
         <label>${fr ? "Nom du restaurant" : "Restaurant name"}<input name="name" value="${esc(r.name)}" required></label>
         <label>WhatsApp<input name="whatsapp" value="${esc(r.whatsapp || "")}" inputmode="tel"></label>
@@ -3052,7 +3166,7 @@ async function renderRestaurant() {
       </form>`, true)}
 
     ${accSection("lien", fr ? "Mon lien" : "My link",
-      fr ? "Le lien de ta boutique, à partager" : "Your shop link, to share", `
+      fr ? "Copier et partager ta boutique" : "Copy and share your shop", `
       <p class="muted small" style="word-break:break-all">${esc(shopURL(r))}</p>
       <div class="row-gap">
         <button class="btn primary" id="copyLink">${fr ? "Copier le lien" : "Copy link"}</button>
@@ -3060,9 +3174,8 @@ async function renderRestaurant() {
         <button class="btn" data-shop="${r.id}">${fr ? "Voir ma boutique" : "See my shop"}</button>
       </div>`)}
 
-    ${accSection("plats", `${fr ? "Mes plats publiés" : "My published dishes"} · ${dishes.length}`,
-      plan.maxDishes === Infinity ? (fr ? "Plats illimités" : "Unlimited dishes")
-        : `${dishes.length} / ${plan.maxDishes} ${fr ? "plats (Essentiel)" : "dishes (Essentiel)"}`, `
+    ${accSection("plats", fr ? "Mes plats publiés" : "My published dishes",
+      fr ? "Entrer voir tes plats comme le client les voit" : "See your dishes as customers see them", `
       <button class="btn primary full" id="addDishBtn">+ ${fr ? "Ajouter un plat" : "Add a dish"}</button>
       ${dishes.length ? dishes.map((d) => `<div class="cart-line">
           ${d.photo_url ? `<img src="${esc(d.photo_url)}" alt="" style="width:52px;height:52px;border-radius:12px;object-fit:cover">`
@@ -3076,11 +3189,10 @@ async function renderRestaurant() {
             <button class="btn small-btn" data-toggle-dish="${d.id}">${d.is_published ? (fr ? "Masquer" : "Hide") : (fr ? "Publier" : "Publish")}</button>
             <button class="btn small-btn danger" data-delete-dish="${d.id}">${fr ? "Supprimer" : "Delete"}</button>
           </div></div>`).join("")
-        : `<p class="muted" style="margin-top:10px">${fr ? "Aucun plat pour le moment. Ajoute ton premier plat !" : "No dishes yet. Add your first dish!"}</p>`}`)}
+        : `<p class="muted" style="margin-top:10px">${fr ? "Aucun plat pour le moment. Ajoute ton premier plat !" : "No dishes yet. Add your first dish!"}</p>`}`, false, dishes.length || "")}
 
     ${accSection("commandes", fr ? "Commandes du jour" : "Today's orders",
-      plan.orders ? (fr ? "Avec le son des nouvelles commandes" : "With the new-order sound")
-                  : (fr ? "Commandes en ligne dès Choice" : "Online orders from Choice"), `
+      fr ? "Son des nouvelles commandes" : "New order sound", `
       <div class="kv"><span>🔔 ${fr ? "Son des nouvelles commandes" : "New order sound"}</span>
         <span class="switch"><input type="checkbox" id="soundToggle" ${state.soundOn ? "checked" : ""}><i></i></span></div>
       <p class="muted small">${fr
@@ -3090,7 +3202,7 @@ async function renderRestaurant() {
       <div id="restaurantOrders" style="margin-top:12px"><p class="muted">…</p></div>`)}
 
     ${accSection("horaires", fr ? "Horaires d'ouverture" : "Opening hours",
-      fr ? "Jour par jour, plus Fermer / Ouvrir maintenant" : "Day by day, plus Close / Open now", `
+      openInfo.label, `
       <div class="row-gap">
         <button class="btn danger" id="forceClose">${fr ? "Fermer maintenant" : "Close now"}</button>
         <button class="btn green" id="forceOpen">${fr ? "Ouvrir maintenant" : "Open now"}</button>
@@ -3110,8 +3222,8 @@ async function renderRestaurant() {
         <button class="btn primary full" type="submit" style="margin-top:10px">${fr ? "Enregistrer les horaires" : "Save hours"}</button>
       </form>`)}
 
-    ${accSection("qr", "QR code",
-      fr ? "Ton QR code et ton affiche à imprimer" : "Your QR code and printable poster", `
+    ${accSection("qr", fr ? "QR code et Mon affiche QR" : "QR code and my QR poster",
+      fr ? "Ton QR code et Mon affiche QR à imprimer" : "Your QR code and printable poster", `
       <div class="qr-box"><img src="${qrImgURL(r)}" alt="QR code ${esc(r.name)}">
         <p class="muted small">${fr ? "Les clients scannent, voient ton menu et commandent." : "Customers scan, see your menu and order."}</p></div>
       <div class="poster" id="posterBox">
@@ -3129,7 +3241,8 @@ async function renderRestaurant() {
       </div>`)}
 
     ${accSection("offre", fr ? "Mon offre" : "My plan",
-      `${plan.name} · ${fr ? "gratuit jusqu'au" : "free until"} ${FREE_UNTIL}`, `
+      fr ? `Abonnement ${plan.name} actif — ${plan.price.toLocaleString("fr-FR")} FCFA/mois, gratuit jusqu'au ${FREE_UNTIL}`
+         : `${plan.name} plan active — free until March 31, 2027`, `
       ${Object.entries(PLANS).map(([key, p]) => `<div class="kv">
         <span><strong>${p.name}</strong><br><span class="muted small">${
           key === "essentiel"
@@ -3144,20 +3257,15 @@ async function renderRestaurant() {
         ? "Petit budget, petit accès. Gros budget, gros accès. Pour changer d'offre, écris au patron de Zangora."
         : "Small budget, small access. Big budget, big access. To change plan, message the Zangora owner."}</p>`)}
 
-    ${accSection("stats", "📊 " + t("statistics"),
-      r.plan === "essentiel"
-        ? (fr ? "Statistiques complètes dès Choice" : "Full statistics from Choice")
-        : (fr ? "Tes commandes et tes plats" : "Your orders and dishes"), `
+    ${accSection("stats", t("statistics"),
+      fr ? "Chiffre d'affaires et commandes" : "Revenue and orders", `
       <div id="restaurantStats"><p class="muted">…</p></div>
       ${r.plan === "essentiel" ? `<div class="lock-note"><span>🔒</span><span>${fr
         ? "Avec Essentiel, tu vois l'essentiel ici. Choice ajoute les statistiques de base et Premium les statistiques avancées."
         : "With Essentiel you see the basics here. Choice adds basic statistics and Premium advanced statistics."}</span></div>` : ""}`)}
 
-    ${accSection("equipe", "👥 " + t("team"),
-      r.plan === "essentiel"
-        ? (fr ? "🔒 Dès Choice" : "🔒 From Choice")
-        : r.plan === "choice" ? (fr ? "Jusqu'à 2 personnes" : "Up to 2 people")
-        : (fr ? "Jusqu'à 5 personnes" : "Up to 5 people"), `
+    ${accSection("equipe", t("team"),
+      fr ? "Gérant et cuisiniers" : "Manager and cooks", `
       ${r.plan === "essentiel"
         ? `<div class="lock-note"><span>🔒</span><span>${fr
             ? "L'équipe (gérant, cuisinier) arrive avec Choice (2 personnes) et Premium (5 personnes). Petit budget, petit accès ; gros budget, gros accès."
@@ -3167,8 +3275,8 @@ async function renderRestaurant() {
             : "Your plan allows a team of " + (r.plan === "choice" ? "2" : "5") + ". Adding members is coming soon; meanwhile share your shop link with your team."}</p>
            <button class="btn" id="teamShare">${fr ? "Partager mon lien" : "Share my link"}</button>`}`)}
 
-    ${accSection("parametres", "⚙️ " + t("settings"),
-      fr ? "Langue, son, compte" : "Language, sound, account", `
+    ${accSection("parametres", t("settings"),
+      fr ? "Langue, session et restaurant" : "Language, session and restaurant", `
       <div class="kv"><span>🌐 ${t("language")}</span>
         <button class="btn small-btn" id="restLang">${state.lang === "fr" ? "Français → English" : "English → Français"}</button></div>
       <div class="kv"><span>🔔 ${fr ? "Son des nouvelles commandes" : "New order sound"}</span>
@@ -3177,7 +3285,8 @@ async function renderRestaurant() {
         <span class="muted small">${esc(state.user ? state.user.email || "" : "")}</span></div>
       <button class="btn danger full" id="restLogout" style="margin-top:10px">${t("logout")}</button>`)}
 
-    ${accSection("aide", fr ? "Aide et informations" : "Help and information", "", `
+    ${accSection("aide", fr ? "Aide et informations" : "Help and information",
+      fr ? "Questions, aide et informations" : "Questions, help and information", `
       <div class="footer-links" style="justify-content:flex-start">
         <button data-legal="help">${t("help")}</button>
         <button data-legal="terms">${t("terms")}</button>
@@ -3189,6 +3298,20 @@ async function renderRestaurant() {
   loadRestaurantOrders(r);
 }
 function bindRestaurant(r, fr) {
+  $$("#restaurantContent [data-rest-view]").forEach((b) => {
+    b.onclick = () => { state.restView = b.dataset.restView; renderRestaurant(); };
+  });
+  const langTop = $("#restLangTop"); if (langTop) langTop.onclick = toggleLang;
+  const setTop = $("#restSettingsTop");
+  if (setTop) setTop.onclick = () => openAccSection("parametres");
+  if (state.restView === "cuisinier") {
+    ["profil", "lien", "horaires", "qr", "stats", "equipe", "offre", "parametres"]
+      .forEach((id) => {
+        const el = document.querySelector(`#restaurantContent [data-acc="${id}"]`);
+        if (el) el.hidden = true;
+      });
+    openAccSection("commandes");
+  }
   $$("#restaurantContent .acc-head").forEach((head) => {
     head.onclick = () => {
       const acc = head.parentElement;
@@ -4379,9 +4502,7 @@ function init() {
     }
     const ctaBtn = e.target.closest('[data-action="restaurant-cta"]');
     if (ctaBtn) {
-      if (state.myRestaurant) showView("restaurant");
-      else if (state.user) afterAuth();
-      else openAuth("signup");
+      openRestaurantFlow();
       return;
     }
     const quickBtn = e.target.closest("[data-quick]");
@@ -4501,9 +4622,7 @@ function init() {
         showView("boutique"); renderHome(); renderBoutique();
       }
       else if (action === "signup") {
-        if (state.myRestaurant) showView("restaurant");
-        else if (state.user) afterAuth();
-        else openAuth("signup");
+        openRestaurantFlow();
       }
       else if (action === "promo") {
         state.onlyPromo = true; state.homeTab = "flash";
@@ -4514,9 +4633,7 @@ function init() {
     }
     const photoPlus = e.target.closest('[data-action="profile-photo"]');
     if (photoPlus && !$("#view-account").hidden) {
-      if (state.myRestaurant) showView("restaurant");
-      else if (state.user) afterAuth();
-      else openAuth("signup");
+      openRestaurantFlow();
     }
   });
   $$(".modal").forEach((m) => m.addEventListener("click", (e) => {
@@ -4557,6 +4674,7 @@ function init() {
     // Lien direct vers une boutique : ?r=<id du restaurant> (QR code)
     const rId = new URLSearchParams(window.location.search).get("r");
     if (rId) openShop(rId);
+    else maybeShowWelcome();
     if (sb) sb.auth.onAuthStateChange(async () => {
       await refreshSession(); renderHome();
       if (!$("#view-boutique").hidden) renderBoutique();
