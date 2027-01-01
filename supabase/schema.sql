@@ -210,3 +210,10 @@ language sql security definer set search_path = public as $$
   group by o.id, r.name
 $$;
 grant execute on function public.get_order_by_code(text, text) to anon, authenticated;
+
+-- Droits d'accès API (RLS reste actif par-dessus)
+grant select on public.restaurants, public.dishes, public.reviews to anon, authenticated;
+grant insert, update, delete on public.restaurants, public.dishes to authenticated;
+grant insert on public.orders, public.order_items, public.reviews to anon, authenticated;
+grant select, update on public.orders to authenticated;
+grant select on public.order_items to authenticated;
