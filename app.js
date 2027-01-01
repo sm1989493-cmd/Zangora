@@ -59,9 +59,19 @@ const I18N = {
     coupons: "Coupons et bonus", couponsSoon: "Les coupons arrivent bientôt sur Zangora.",
     soon: "Bientôt", terms: "Conditions d'utilisation", privacy: "Confidentialité",
     help: "Aide", back: "Retour", cart: "Panier", myOrders: "Mes commandes",
-    scanTitle: "Scanner le QR code", scanSub: "Pointe la caméra vers le QR code du restaurant.",
+    scanTitle: "Scanner le QR code du restaurant",
+    scanSub: "Vise le QR code affiché dans l'établissement : son menu s'ouvre aussitôt.",
     startCamera: "Ouvrir la caméra", stopCamera: "Arrêter",
-    scanManual: "Ou écris le code du restaurant", openShop: "Ouvrir la boutique",
+    scanManual: "Ou cherche le restaurant par son nom", openShop: "Ouvrir la boutique",
+    scanSearchPh: "Nom du restaurant, quartier, ville...",
+    scanStarting: "Ouverture de la caméra…",
+    scanAim: "Vise le QR code du restaurant",
+    scanDenied: "Caméra refusée. Autorise-la dans ton navigateur, ou cherche le restaurant par son nom ci-dessous.",
+    scanUnavailable: "Caméra indisponible sur cet appareil ou ce navigateur. Cherche le restaurant par son nom ci-dessous.",
+    scanUnknown: "Ce QR code n'est pas un QR code de restaurant Zangora. Continue de viser le bon QR code.",
+    scanRetry: "Réessayer la caméra",
+    scanNoResults: "Aucun restaurant trouvé avec cette recherche.",
+    scanClose: "Fermer", scanClear: "Effacer",
     home: "Accueil", boutique: "Boutique", scan: "Scanner", orders: "Commandes", account: "Compte",
     searchPh: "Chercher un plat, un restaurant…",
     configBanner: "Configuration en cours : les comptes et les commandes seront actifs dès que le patron de Zangora aura fini le branchement. L'accueil reste visible.",
@@ -92,7 +102,7 @@ const I18N = {
     configSoon: "Configuration en cours. Reviens bientôt.",
     closedNoOrder: "Ce restaurant est fermé pour le moment, il ne peut pas recevoir de commande. Tu peux toujours voir son menu.",
     planNoOrders: "Les commandes en ligne arrivent avec les offres Choice et Premium. Appelle le restaurant ou écris-lui sur WhatsApp.",
-    cameraError: "La caméra n'a pas pu s'ouvrir. Écris le code du restaurant à la main.",
+    cameraError: "La caméra n'a pas pu s'ouvrir. Cherche le restaurant par son nom.",
     shopNotFound: "Restaurant introuvable. Vérifie le code.",
     error: "Quelque chose n'a pas marché. Réessaie.",
     free: "Gratuit", perMonth: "FCFA/mois",
@@ -115,9 +125,19 @@ const I18N = {
     coupons: "Coupons and bonuses", couponsSoon: "Coupons are coming soon on Zangora.",
     soon: "Soon", terms: "Terms of use", privacy: "Privacy",
     help: "Help", back: "Back", cart: "Cart", myOrders: "My orders",
-    scanTitle: "Scan the QR code", scanSub: "Point the camera at the restaurant QR code.",
+    scanTitle: "Scan the restaurant QR code",
+    scanSub: "Point at the QR code shown in the restaurant: its menu opens right away.",
     startCamera: "Open camera", stopCamera: "Stop",
-    scanManual: "Or type the restaurant code", openShop: "Open the shop",
+    scanManual: "Or search for the restaurant by name", openShop: "Open the shop",
+    scanSearchPh: "Restaurant name, neighbourhood, city...",
+    scanStarting: "Opening the camera…",
+    scanAim: "Point at the restaurant QR code",
+    scanDenied: "Camera permission denied. Allow it in your browser, or search for the restaurant by name below.",
+    scanUnavailable: "Camera unavailable on this device or browser. Search for the restaurant by name below.",
+    scanUnknown: "This is not a Zangora restaurant QR code. Keep pointing at the right QR code.",
+    scanRetry: "Try the camera again",
+    scanNoResults: "No restaurant found for this search.",
+    scanClose: "Close", scanClear: "Clear",
     home: "Home", boutique: "Shop", scan: "Scan", orders: "Orders", account: "Account",
     searchPh: "Search a dish, a restaurant…",
     configBanner: "Setup in progress: accounts and orders will go live once the Zangora owner finishes connecting the service. The home page stays visible.",
@@ -148,7 +168,7 @@ const I18N = {
     configSoon: "Setup in progress. Please come back soon.",
     closedNoOrder: "This restaurant is closed right now and cannot take orders. You can still see its menu.",
     planNoOrders: "Online orders come with the Choice and Premium plans. Call the restaurant or message it on WhatsApp.",
-    cameraError: "The camera could not open. Type the restaurant code instead.",
+    cameraError: "The camera could not open. Search for the restaurant by name.",
     shopNotFound: "Restaurant not found. Check the code.",
     error: "Something went wrong. Please try again.",
     free: "Free", perMonth: "FCFA/month",
@@ -185,7 +205,14 @@ const state = {
   pollTimer: null,
   alertTimer: null,
   scanStream: null,
-  scanTimer: null
+  scanTimer: null,
+  scanOpen: false,
+  scanStarting: false,
+  scanDetecting: false,
+  scanHandled: false,
+  scanQuery: "",
+  scanLastUnknown: "",
+  scanLastUnknownAt: 0
 };
 const t = (k) => (I18N[state.lang] && I18N[state.lang][k]) || I18N.fr[k] || k;
 const $ = (s, r) => (r || document).querySelector(s);
@@ -278,6 +305,7 @@ async function loadData() {
   if (!dRes.error) state.dishes = dRes.data || [];
   if (!revRes.error) state.reviews = revRes.data || [];
   renderHome();
+  if (state.scanOpen) renderScannerList();
 }
 const restaurantById = (id) => state.restaurants.find((r) => r.id === id);
 const dishById = (id) => state.dishes.find((d) => d.id === id);
@@ -1192,46 +1220,287 @@ function trackHTML(row) {
     ${items}<div class="kv total"><span>${t("total")}</span><span>${fcfa(row.total)}</span></div>`;
 }
 
-/* ---------- Scanner QR ---------- */
-async function startScan() {
-  const video = $("#scanVideo");
-  try {
-    state.scanStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "environment" } });
-    video.srcObject = state.scanStream;
-    video.hidden = false;
-    await video.play();
-    $("#startScan").hidden = true; $("#stopScan").hidden = false;
-    if ("BarcodeDetector" in window) {
-      const detector = new BarcodeDetector({ formats: ["qr_code"] });
-      state.scanTimer = setInterval(async () => {
-        try {
-          const codes = await detector.detect(video);
-          if (codes.length) { stopScan(); handleScanValue(codes[0].rawValue); }
-        } catch (e) { /* image pas encore prête */ }
-      }, 450);
-    } else {
-      toast(t("cameraError"));
+/* ---------- Scanner QR : feuille du bas, comme la capture d'Aziz ---------- */
+function setScanStatus(message, kind) {
+  const el = $("#scanStatus");
+  if (!el) return;
+  el.textContent = message || "";
+  el.hidden = !message;
+  el.className = "scan-status" + (kind ? " " + kind : "");
+}
+function renderScannerText() {
+  const search = $("#scanSearch");
+  if (search) {
+    search.placeholder = t("scanSearchPh");
+    search.setAttribute("aria-label", t("scanSearchPh"));
+  }
+  const close = $("#scanClose");
+  if (close) close.setAttribute("aria-label", t("scanClose"));
+  const clear = $("#scanSearchClear");
+  if (clear) clear.setAttribute("aria-label", t("scanClear"));
+  const retry = $("#scanRetry");
+  if (retry) retry.textContent = t("scanRetry");
+}
+function renderScannerList() {
+  const list = $("#scanList");
+  if (!list) return;
+  renderScannerText();
+  const q = norm(state.scanQuery.trim());
+  const rows = state.restaurants.filter((r) => !q ||
+    norm(`${r.name || ""} ${r.quartier || ""} ${r.city || ""} ${r.country || ""}`).includes(q));
+  if (!state.restaurants.length) {
+    list.innerHTML = `<div class="scan-empty">
+      <span aria-hidden="true">🍽️</span>
+      <strong>${t("emptyRestaurants")}</strong>
+      <small>${t("emptyRestaurantsSub")}</small></div>`;
+    return;
+  }
+  if (!rows.length) {
+    list.innerHTML = `<div class="scan-empty">
+      <span aria-hidden="true">⌕</span><strong>${t("scanNoResults")}</strong></div>`;
+    return;
+  }
+  list.innerHTML = rows.map((r) => {
+    const status = openStatus(r);
+    const place = [r.quartier, r.city].filter(Boolean).join(", ");
+    const initial = esc((r.name || "Z").trim().charAt(0).toUpperCase() || "Z");
+    return `<button class="scan-restaurant" type="button" data-scan-shop="${esc(r.id)}">
+      <span class="scan-restaurant-initial" aria-hidden="true">${initial}</span>
+      <span class="scan-restaurant-copy">
+        <strong>${esc(r.name)}</strong>
+        <small>${esc(place)}${place ? " · " : ""}<span class="scan-open-line ${status.open ? "is-open" : "is-closed"}">${esc(status.label)}</span></small>
+      </span>
+      <span class="scan-restaurant-arrow" aria-hidden="true">›</span>
+    </button>`;
+  }).join("");
+}
+function openScanner() {
+  const modal = $("#scanModal"), sheet = $("#scanSheet");
+  if (!modal || !sheet) return;
+  state.scanOpen = true;
+  state.scanHandled = false;
+  state.scanLastUnknown = "";
+  state.scanLastUnknownAt = 0;
+  sheet.style.transform = "";
+  sheet.classList.remove("closing", "dragging");
+  modal.hidden = false;
+  document.body.classList.add("scan-locked");
+  renderScannerList();
+  requestAnimationFrame(() => requestAnimationFrame(() => modal.classList.add("open")));
+  startScan();
+}
+function closeScanner() {
+  const modal = $("#scanModal"), sheet = $("#scanSheet");
+  if (!modal || modal.hidden) { stopScan(); return; }
+  state.scanOpen = false;
+  stopScan();
+  sheet.classList.remove("dragging");
+  sheet.style.transform = ""; // laisse la classe closing faire redescendre la feuille
+  sheet.classList.add("closing");
+  modal.classList.remove("open");
+  document.body.classList.remove("scan-locked");
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  setTimeout(() => {
+    if (!state.scanOpen) {
+      modal.hidden = true;
+      sheet.classList.remove("closing", "dragging");
+      sheet.style.transform = "";
     }
-  } catch (e) { toast(t("cameraError")); }
+  }, reduced ? 0 : 280);
+}
+async function startScan() {
+  if (state.scanStream || state.scanStarting) return;
+  const video = $("#scanVideo"), box = $("#scanCameraBox"), retry = $("#scanRetry");
+  if (!video || !box) return;
+  retry.hidden = true;
+  box.classList.remove("camera-ready", "camera-error");
+  if (!window.isSecureContext || !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== "function") {
+    box.classList.add("camera-error");
+    setScanStatus(t("scanUnavailable"), "error");
+    return;
+  }
+  state.scanStarting = true;
+  setScanStatus(t("scanStarting"));
+  try {
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: "environment" },
+                 width: { ideal: 1280 }, height: { ideal: 960 } }
+      });
+    } catch (e) {
+      if (e && (e.name === "OverconstrainedError" || e.name === "NotFoundError"))
+        stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+      else throw e;
+    }
+    if (!state.scanOpen) { // fermé pendant la demande de permission
+      stream.getTracks().forEach((tr) => tr.stop());
+      return;
+    }
+    state.scanStream = stream;
+    video.srcObject = stream;
+    await video.play();
+    box.classList.add("camera-ready");
+    setScanStatus(t("scanAim"));
+    scheduleScanDetection(250);
+  } catch (e) {
+    if (state.scanOpen) {
+      box.classList.add("camera-error");
+      const denied = e && (e.name === "NotAllowedError" || e.name === "SecurityError");
+      setScanStatus(t(denied ? "scanDenied" : "scanUnavailable"), "error");
+      retry.hidden = false;
+    }
+  } finally {
+    state.scanStarting = false;
+  }
 }
 function stopScan() {
-  clearInterval(state.scanTimer);
+  clearTimeout(state.scanTimer);
+  state.scanTimer = null;
+  state.scanDetecting = false;
   if (state.scanStream) state.scanStream.getTracks().forEach((tr) => tr.stop());
   state.scanStream = null;
-  $("#scanVideo").hidden = true;
-  $("#startScan").hidden = false; $("#stopScan").hidden = true;
+  const video = $("#scanVideo"), box = $("#scanCameraBox");
+  if (video) { try { video.pause(); } catch (e) {} video.srcObject = null; }
+  if (box) box.classList.remove("camera-ready");
 }
-function handleScanValue(value) {
+function scheduleScanDetection(delay) {
+  clearTimeout(state.scanTimer);
+  if (!state.scanOpen || !state.scanStream || state.scanHandled) return;
+  state.scanTimer = setTimeout(detectScanFrame, delay == null ? 140 : delay);
+}
+async function detectScanFrame() {
+  const video = $("#scanVideo");
+  if (!state.scanOpen || !state.scanStream || state.scanHandled || !video) return;
+  if (state.scanDetecting || video.readyState < 2 || !video.videoWidth) {
+    scheduleScanDetection(160); return;
+  }
+  state.scanDetecting = true;
+  let value = "";
+  try {
+    if ("BarcodeDetector" in window) {
+      if (!detectScanFrame.detector) {
+        try { detectScanFrame.detector = new BarcodeDetector({ formats: ["qr_code"] }); }
+        catch (e) { detectScanFrame.detector = null; detectScanFrame.noNative = true; }
+      }
+      if (detectScanFrame.detector && !detectScanFrame.noNative) {
+        try {
+          const codes = await detectScanFrame.detector.detect(video);
+          if (codes && codes.length) value = codes[0].rawValue || "";
+        } catch (e) { detectScanFrame.noNative = true; } // repli jsQR ci-dessous
+      }
+    }
+    if (!value && typeof window.jsQR === "function") {
+      const canvas = $("#scanCanvas");
+      const scale = Math.min(1, 720 / video.videoWidth);
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const code = window.jsQR(image.data, image.width, image.height,
+        { inversionAttempts: "attemptBoth" });
+      if (code && code.data) value = code.data;
+    }
+  } catch (e) { /* image pas encore prête : on réessaie */ }
+  state.scanDetecting = false;
+  if (!state.scanOpen || state.scanHandled) return;
+  if (value) handleScannedValue(value);
+  else scheduleScanDetection(140);
+}
+function restaurantFromScanValue(value) {
   const v = String(value || "").trim();
+  if (!v) return null;
   let id = v;
   try {
-    const url = new URL(v);
-    id = url.searchParams.get("r") || url.pathname.split("/").filter(Boolean).pop() || v;
-  } catch (e) { /* code brut */ }
-  const r = state.restaurants.find((x) => x.id === id) ||
-            state.restaurants.find((x) => norm(x.name) === norm(id));
-  if (r) openShop(r.id); else toast(t("shopNotFound"));
+    const url = new URL(v, window.location.href);
+    id = url.searchParams.get("r") || url.searchParams.get("restaurant") ||
+         url.searchParams.get("restaurant_id") || "";
+    if (!id) {
+      const parts = url.pathname.split("/").filter(Boolean);
+      const known = parts.find((part) => state.restaurants.some((r) => r.id === part));
+      id = known || "";
+    }
+  } catch (e) { /* code brut ci-dessous */ }
+  return state.restaurants.find((r) => r.id === id) ||
+         state.restaurants.find((r) => r.id === v) ||
+         state.restaurants.find((r) => norm(r.name) === norm(v)) || null;
+}
+function handleScannedValue(value) {
+  const r = restaurantFromScanValue(value);
+  if (r) {
+    state.scanHandled = true;
+    if (navigator.vibrate) navigator.vibrate(60);
+    closeScanner();
+    openShop(r.id);
+    return true;
+  }
+  const now = Date.now();
+  if (value !== state.scanLastUnknown || now - state.scanLastUnknownAt > 3000) {
+    state.scanLastUnknown = value;
+    state.scanLastUnknownAt = now;
+    setScanStatus(t("scanUnknown"), "warning");
+  }
+  scheduleScanDetection(650); // on continue de scanner
+  return false;
+}
+function handleScanValue(value) { // compatibilité anciens appels
+  const r = restaurantFromScanValue(value);
+  if (r) { closeScanner(); openShop(r.id); return true; }
+  toast(t("shopNotFound"));
+  return false;
+}
+function initScanner() {
+  const modal = $("#scanModal"), sheet = $("#scanSheet");
+  if (!modal || !sheet) return;
+  $("#scanClose").onclick = closeScanner;
+  $("#scanRetry").onclick = startScan;
+  modal.addEventListener("click", (e) => { if (e.target === modal) closeScanner(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.scanOpen) closeScanner();
+  });
+  const search = $("#scanSearch"), clear = $("#scanSearchClear");
+  search.addEventListener("input", () => {
+    state.scanQuery = search.value;
+    clear.hidden = !search.value;
+    renderScannerList();
+  });
+  clear.onclick = () => {
+    search.value = ""; state.scanQuery = ""; clear.hidden = true;
+    renderScannerList(); search.focus();
+  };
+  $("#scanList").addEventListener("click", (e) => {
+    const row = e.target.closest("[data-scan-shop]");
+    if (!row) return;
+    closeScanner();
+    openShop(row.dataset.scanShop);
+  });
+  // Glisser la feuille vers le bas pour fermer (zone du haut seulement,
+  // pour ne pas gêner le défilement de la liste).
+  const dragZone = $("#scanDragZone");
+  let dragStartY = null, dragY = 0;
+  dragZone.addEventListener("pointerdown", (e) => {
+    dragStartY = e.clientY; dragY = 0;
+    sheet.classList.add("dragging");
+    dragZone.setPointerCapture(e.pointerId);
+  });
+  dragZone.addEventListener("pointermove", (e) => {
+    if (dragStartY === null) return;
+    dragY = Math.max(0, e.clientY - dragStartY);
+    sheet.style.transform = `translateY(${dragY}px)`;
+  });
+  const endDrag = () => {
+    if (dragStartY === null) return;
+    const shouldClose = dragY > 90;
+    dragStartY = null; dragY = 0;
+    sheet.classList.remove("dragging");
+    if (shouldClose) closeScanner();
+    else sheet.style.transform = "";
+  };
+  dragZone.addEventListener("pointerup", endDrag);
+  dragZone.addEventListener("pointercancel", endDrag);
 }
 
 /* ---------- Comptes (Supabase Auth : Google réel + email) ---------- */
@@ -2206,14 +2475,14 @@ function openReview(restaurantId) {
 }
 
 /* ---------- Navigation et langue ---------- */
-const VIEWS = ["home", "boutique", "shop", "cart", "orders", "scan", "account", "restaurant", "admin"];
+const VIEWS = ["home", "boutique", "shop", "cart", "orders", "account", "restaurant", "admin"];
 function showView(name) {
+  if (name === "scan") { openScanner(); return; } // feuille par-dessus l'écran actuel
   VIEWS.forEach((v) => { $("#view-" + v).hidden = v !== name; });
   $$("#bottomNav .nav-btn").forEach((b) =>
     b.classList.toggle("active", b.dataset.nav === name ||
       (name === "restaurant" && b.dataset.nav === "account") ||
       (name === "shop" && b.dataset.nav === "boutique")));
-  if (name !== "scan") stopScan();
   if (name === "boutique") renderBoutique();
   if (name === "cart") renderCart();
   if (name === "orders") renderOrders();
@@ -2237,6 +2506,8 @@ function applyLang() {
   if (!$("#view-account").hidden) renderAccount();
   if (!$("#view-cart").hidden) renderCart();
   if (!$("#view-orders").hidden) renderOrders();
+  renderScannerText();
+  if (state.scanOpen) renderScannerList();
 }
 function toggleLang() {
   state.lang = state.lang === "fr" ? "en" : "fr";
@@ -2310,7 +2581,7 @@ function init() {
   $("#langBtn").onclick = () => { toggleLang(); updateRotatingText(true); updateSearchPlaceholder(true); };
   $("#helpBtn").onclick = () => openLegal("help");
   $("#refreshBtn").onclick = loadData;
-  $("#searchCamera").onclick = () => showView("scan");
+  $("#searchCamera").onclick = openScanner;
   $("#topCart").onclick = () => showView("cart");
   $("#topBell").onclick = () => {
     if (state.myRestaurant) showView("restaurant");
@@ -2403,9 +2674,7 @@ function init() {
 
   $$("#bottomNav .nav-btn").forEach((b) =>
     b.onclick = () => showView(b.dataset.nav));
-  $("#startScan").onclick = startScan;
-  $("#stopScan").onclick = stopScan;
-  $("#manualGo").onclick = () => handleScanValue($("#manualCode").value);
+  initScanner();
 
   document.addEventListener("click", (e) => {
     const close = e.target.closest("[data-close]");
@@ -2513,7 +2782,7 @@ function init() {
   });
   $$(".modal").forEach((m) => m.addEventListener("click", (e) => {
     if (e.target === m) m.hidden = true;
-  }));
+  })); // le scanner a son propre fond : il arrête aussi la caméra
 
   applyLang();
   loadData().then(async () => {

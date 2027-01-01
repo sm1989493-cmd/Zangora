@@ -170,23 +170,6 @@
     <div id="ordersContent"></div>
   </section>
 
-  <!-- SCANNER -->
-  <section id="view-scan" class="view" hidden>
-    <h2 class="view-title" data-i18n="scanTitle">Scanner le QR code</h2>
-    <p class="muted" data-i18n="scanSub">Pointe la caméra vers le QR code du restaurant.</p>
-    <video id="scanVideo" playsinline muted hidden></video>
-    <div class="row-gap">
-      <button class="btn primary" id="startScan" data-i18n="startCamera">Ouvrir la caméra</button>
-      <button class="btn" id="stopScan" hidden data-i18n="stopCamera">Arrêter</button>
-    </div>
-    <div class="card">
-      <label><span data-i18n="scanManual">Ou écris le code du restaurant</span>
-        <input id="manualCode" type="text" autocomplete="off" placeholder="Ex. : le code sous le QR code">
-      </label>
-      <button class="btn primary full" id="manualGo" data-i18n="openShop">Ouvrir la boutique</button>
-    </div>
-  </section>
-
   <!-- COMPTE -->
   <section id="view-account" class="view" hidden>
     <div id="accountContent"></div>
@@ -206,10 +189,44 @@
 <nav id="bottomNav">
   <button data-nav="home" class="nav-btn active"><span>🏠</span><small data-i18n="home">Accueil</small></button>
   <button data-nav="boutique" class="nav-btn"><span>🏪</span><small data-i18n="boutique">Boutique</small></button>
-  <button data-nav="scan" class="nav-btn scan-btn"><span>▣</span><small data-i18n="scan">Scanner</small></button>
+  <button data-nav="scan" class="nav-btn scan-btn" aria-haspopup="dialog" aria-controls="scanModal"><span class="scan-oval" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M4 8V6.5A2.5 2.5 0 0 1 6.5 4H8M16 4h1.5A2.5 2.5 0 0 1 20 6.5V8M20 16v1.5a2.5 2.5 0 0 1-2.5 2.5H16M8 20H6.5A2.5 2.5 0 0 1 4 17.5V16M4.5 12h15"/></svg></span><small data-i18n="scan">Scanner</small></button>
   <button data-nav="cart" class="nav-btn"><span>🛒</span><small data-i18n="cart">Panier</small><em id="cartBadge" class="badge" hidden>0</em></button>
   <button data-nav="account" class="nav-btn"><span>👤</span><small data-i18n="account">Compte</small><em id="accountBadge" class="badge" hidden>!</em></button>
 </nav>
+
+
+<!-- SCANNER QR : feuille qui monte du bas, comme la capture d'Aziz -->
+<div id="scanModal" class="scan-modal" hidden role="dialog" aria-modal="true" aria-labelledby="scanTitle">
+  <div class="scan-sheet" id="scanSheet">
+    <div class="scan-drag-zone" id="scanDragZone" aria-hidden="true"><span class="scan-handle"></span></div>
+    <button class="scan-close" id="scanClose" type="button" aria-label="Fermer">×</button>
+    <div class="scan-head">
+      <span class="scan-title-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M4 8V6.5A2.5 2.5 0 0 1 6.5 4H8M16 4h1.5A2.5 2.5 0 0 1 20 6.5V8M20 16v1.5a2.5 2.5 0 0 1-2.5 2.5H16M8 20H6.5A2.5 2.5 0 0 1 4 17.5V16M4.5 12h15"/></svg></span>
+      <div>
+        <h2 id="scanTitle" data-i18n="scanTitle">Scanner le QR code du restaurant</h2>
+        <p id="scanSub" data-i18n="scanSub">Vise le QR code affiché dans l'établissement : son menu s'ouvre aussitôt.</p>
+      </div>
+    </div>
+    <div class="scan-camera" id="scanCameraBox">
+      <video id="scanVideo" playsinline muted autoplay></video>
+      <canvas id="scanCanvas" hidden></canvas>
+      <div class="scan-frame" aria-hidden="true">
+        <i class="scan-corner tl"></i><i class="scan-corner tr"></i>
+        <i class="scan-corner bl"></i><i class="scan-corner br"></i>
+        <span class="scan-line"></span>
+      </div>
+      <div class="scan-status" id="scanStatus" role="status" aria-live="polite"></div>
+      <button class="scan-retry" id="scanRetry" type="button" hidden></button>
+    </div>
+    <h3 class="scan-search-title" id="scanSearchTitle" data-i18n="scanManual">Ou cherche le restaurant par son nom</h3>
+    <div class="scan-search-box">
+      <input id="scanSearch" type="search" autocomplete="off" enterkeyhint="search"
+        placeholder="Nom du restaurant, quartier, ville..." aria-label="Nom du restaurant, quartier, ville">
+      <button id="scanSearchClear" class="scan-search-clear" type="button" hidden aria-label="Effacer">×</button>
+    </div>
+    <div class="scan-list" id="scanList"></div>
+  </div>
+</div>
 
 <!-- FICHE PLAT -->
 <div id="dishModal" class="modal" hidden>
@@ -232,6 +249,7 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 </body>
