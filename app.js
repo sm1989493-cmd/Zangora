@@ -10,8 +10,12 @@ const sb = (CONFIGURED && window.supabase)
   : null;
 
 const FREE_UNTIL = "31 mars 2027";
+/* Décision d'Aziz : tous les restaurants reçoivent des commandes
+   directement dans Zangora, y compris Essentiel gratuit. Les offres
+   payantes ajoutent autre chose (plats illimités, offres flash, avis,
+   statistiques, équipe, mise en avant), jamais le droit de commander. */
 const PLANS = {
-  essentiel: { name: "Essentiel", price: 2000, maxDishes: 20, orders: false },
+  essentiel: { name: "Essentiel", price: 2000, maxDishes: 20, orders: true },
   choice:    { name: "Choice",    price: 4000, maxDishes: Infinity, orders: true },
   premium:   { name: "Premium",   price: 7000, maxDishes: Infinity, orders: true }
 };
@@ -108,7 +112,6 @@ const I18N = {
     createRestaurant: "Je suis un restaurant", clientSpace: "Espace client",
     configSoon: "Configuration en cours. Reviens bientôt.",
     closedNoOrder: "Ce restaurant est fermé pour le moment, il ne peut pas recevoir de commande. Tu peux toujours voir son menu.",
-    planNoOrders: "Les commandes en ligne arrivent avec les offres Choice et Premium. Appelle le restaurant ou écris-lui sur WhatsApp.",
     cameraError: "La caméra n'a pas pu s'ouvrir. Cherche le restaurant par son nom.",
     shopNotFound: "Restaurant introuvable. Vérifie le code.",
     error: "Quelque chose n'a pas marché. Réessaie.",
@@ -174,7 +177,6 @@ const I18N = {
     createRestaurant: "I run a restaurant", clientSpace: "Customer space",
     configSoon: "Setup in progress. Please come back soon.",
     closedNoOrder: "This restaurant is closed right now and cannot take orders. You can still see its menu.",
-    planNoOrders: "Online orders come with the Choice and Premium plans. Call the restaurant or message it on WhatsApp.",
     cameraError: "The camera could not open. Search for the restaurant by name.",
     shopNotFound: "Restaurant not found. Check the code.",
     error: "Something went wrong. Please try again.",
@@ -1557,15 +1559,14 @@ function renderCart() {
     const mode = cartModeFor(r);
     const totals = cartGroupTotals(lines, r, mode);
     const status = openStatus(r);
-    const plan = PLANS[r.plan] || PLANS.essentiel;
-    return { rid, r, lines, mode, totals, status, plan,
-      canOrder: status.open && plan.orders };
+    return { rid, r, lines, mode, totals, status,
+      canOrder: status.open };
   });
   const stickyGroup = groupData.find((g) => g.canOrder) || groupData[0];
 
   $("#cartContent").innerHTML = `
     ${cartUndoHTML()}
-    ${groupData.map(({ rid, r, lines, mode, totals, status, plan, canOrder }, groupIndex) => `
+    ${groupData.map(({ rid, r, lines, mode, totals, status, canOrder }, groupIndex) => `
     <article class="cart-group-card" style="animation-delay:${Math.min(groupIndex, 4) * 55}ms">
       <header class="cart-restaurant-head">
         ${avatarHTML(r)}
@@ -1642,12 +1643,14 @@ function renderCart() {
 
       ${!status.open ? `<p class="cart-blocked-note">🔒 ${t("closedNoOrder")}
         ${fr ? "Ton panier reste gardé ici." : "Your cart stays saved here."}</p>` : ""}
-      ${status.open && !plan.orders ? `<p class="cart-blocked-note">ℹ️ ${t("planNoOrders")}</p>
-        ${r.whatsapp ? `<div class="row-gap cart-contact-row">
+      ${r.whatsapp ? `<div class="row-gap cart-contact-row">
           <a class="btn" href="tel:${esc(String(r.whatsapp).replace(/[^+\d]/g, ""))}">📞 ${t("call")}</a>
           <a class="btn green" target="_blank" rel="noopener"
             href="https://wa.me/${esc(String(r.whatsapp).replace(/\D/g, ""))}">${t("whatsapp")}</a>
-        </div>` : ""}` : ""}
+        </div>
+        <p class="muted small">${fr
+          ? "Ou commande directement ici, dans Zangora : le restaurant reçoit ta commande tout de suite."
+          : "Or order directly here in Zangora: the restaurant receives your order right away."}</p>` : ""}
       <button class="btn primary full cart-order-btn" data-checkout="${rid}"
         ${canOrder ? "" : "disabled"}>
         ${t("orderNow")} · ${fcfa(totals.total)}
@@ -1689,9 +1692,7 @@ function openCheckout(restaurantId) {
   const mode = cartModeFor(r);
   const totals = cartGroupTotals(lines, r, mode);
   const status = openStatus(r);
-  const plan = PLANS[r.plan] || PLANS.essentiel;
   if (!status.open) { toast(t("closedNoOrder")); renderCart(); return; }
-  if (!plan.orders) { toast(t("planNoOrders")); renderCart(); return; }
   const defaultCountry = COUNTRIES.find((c) => c.name === r.country) || COUNTRIES[0];
 
   $("#formSheet").innerHTML = `
@@ -2382,8 +2383,8 @@ function renderRestaurantForm(head, fr) {
           <option value="premium">Premium — 7 000 ${t("perMonth")}</option>
         </select></label>
       <p class="muted small">${fr
-        ? "Essentiel : menu, QR code, 20 plats. Choice et Premium : commandes en ligne, plats illimités. Le patron de Zangora valide les offres payantes."
-        : "Essentiel: menu, QR code, 20 dishes. Choice and Premium: online orders, unlimited dishes. Paid plans are approved by the Zangora owner."}</p>
+        ? "Toutes les offres reçoivent les commandes directement dans Zangora, en retrait et en livraison si tu l'actives. Essentiel (gratuit jusqu'au " + FREE_UNTIL + ", puis 2 000 FCFA/mois) : 1 restaurant, menu, QR code, 20 plats, boutons Appeler / WhatsApp / Itinéraire. Choice (4 000 FCFA/mois) : plats illimités, offres flash, avis, statistiques de base, équipe de 2. Premium (7 000 FCFA/mois) : tout Choice, équipe de 5, statistiques avancées, mise en avant À la une, support prioritaire, plusieurs établissements. Le patron de Zangora valide les offres payantes."
+        : "Every plan receives orders directly in Zangora, for pickup and delivery if you enable it. Essentiel (free until March 31, 2027, then 2,000 FCFA/month): 1 restaurant, menu, QR code, 20 dishes, Call / WhatsApp / Directions buttons. Choice (4,000 FCFA/month): unlimited dishes, flash deals, reviews, basic statistics, team of 2. Premium (7,000 FCFA/month): all of Choice, team of 5, advanced statistics, featured listing, priority support, several locations. Paid plans are approved by the Zangora owner."}</p>
       <label style="display:flex;gap:8px;align-items:flex-start">
         <input type="checkbox" required style="width:auto;margin-top:3px">
         <span>${fr ? "J'accepte les conditions d'utilisation de Zangora."
@@ -3148,8 +3149,8 @@ async function askAssistant(question) {
   }
   if (has("gratuit", "free until", "essentiel", "choice", "premium", "abonnement", "subscription") &&
       !has("plat", "dish", "poulet", "riz", "poisson", "burger", "pizza")) {
-    return { text: L(`Pour les restaurants, l'offre Essentiel est gratuite jusqu'au ${FREE_UNTIL} : menu numérique, QR code et 20 plats. Après : Essentiel 2 000, Choice 4 000 et Premium 7 000 FCFA/mois. Petit budget, petit accès ; gros budget, gros accès. Pour les clients, commander est sans compte et tu paies directement le restaurant.`,
-                     `For restaurants, the Essentiel plan is free until March 31, 2027: digital menu, QR code and 20 dishes. After that: Essentiel 2,000, Choice 4,000 and Premium 7,000 FCFA/month. Small budget, small access; big budget, big access. For customers, ordering needs no account and you pay the restaurant directly.`),
+    return { text: L(`Tous les restaurants reçoivent les commandes directement dans Zangora, même en Essentiel gratuit, en retrait et en livraison si le restaurant l'active. Essentiel est gratuit jusqu'au ${FREE_UNTIL}, puis 2 000 FCFA/mois : 1 restaurant, menu numérique, QR code, 20 plats et boutons de contact. Choice, 4 000 FCFA/mois : plats illimités, offres flash, avis, statistiques de base et équipe de 2. Premium, 7 000 FCFA/mois : tout Choice, équipe de 5, statistiques avancées, mise en avant À la une, support prioritaire et plusieurs établissements. Pour les clients, on commande directement dans l'application, sans compte, et on paie le restaurant à la réception.`,
+                     `Every restaurant receives orders directly in Zangora, even on the free Essentiel plan, for pickup and delivery if the restaurant enables it. Essentiel is free until March 31, 2027, then 2,000 FCFA/month: 1 restaurant, digital menu, QR code, 20 dishes and contact buttons. Choice, 4,000 FCFA/month: unlimited dishes, flash deals, reviews, basic statistics and a team of 2. Premium, 7,000 FCFA/month: all of Choice, team of 5, advanced statistics, featured listing, priority support and several locations. Customers order directly in the app, with no account, and pay the restaurant on receipt.`),
              buttons: [createBtn] };
   }
   if (has("muse") || (has("envoyer", "send") && has("plat", "plats", "produit", "produits", "dish", "dishes", "photo"))) {
@@ -3193,8 +3194,8 @@ async function askAssistant(question) {
              buttons: [] };
   }
   if (has("comment commander", "how do i order", "how to order", "passer une commande", "commander sans compte")) {
-    return { text: L("Choisis un plat sur l'accueil ou dans Boutique, appuie sur + pour l'ajouter au panier, puis valide avec ton nom et ton numéro WhatsApp. Aucun compte n'est nécessaire. Tu paies directement le restaurant, en retrait ou à la livraison, et tu suis ta commande avec ton code ZG-XXXX.",
-                     "Pick a dish on the home page or in Shop, tap + to add it to the cart, then confirm with your name and WhatsApp number. No account is needed. You pay the restaurant directly, on pickup or delivery, and track your order with your ZG-XXXX code."),
+    return { text: L("On commande directement dans Zangora, pour tous les restaurants, même ceux en offre gratuite : choisis un plat sur l'accueil ou dans Boutique, appuie sur + pour l'ajouter au panier, puis Commander, ton nom, ton numéro WhatsApp et ton adresse si c'est une livraison. Tu reçois un code ZG-XXXX, le restaurant voit ta commande tout de suite, et tu paies le restaurant à la réception. Aucun compte n'est nécessaire. Appeler et WhatsApp restent là en plus, si tu veux parler au restaurant.",
+                     "You order directly in Zangora, from every restaurant, even those on the free plan: pick a dish on the home page or in Shop, tap + to add it to the cart, then Order, your name, your WhatsApp number and your address for delivery. You get a ZG-XXXX code, the restaurant sees your order right away, and you pay the restaurant on receipt. No account is needed. Call and WhatsApp are still there as extras if you want to talk to the restaurant."),
              buttons: [discoverBtn, btn(t("cart"), "cart")] };
   }
   if (has("support", "contact", "service client", "customer service", "parler a quelqu", "aide humaine")) {
@@ -3651,10 +3652,10 @@ async function renderRestaurant() {
       ${Object.entries(PLANS).map(([key, p]) => `<div class="kv">
         <span><strong>${p.name}</strong><br><span class="muted small">${
           key === "essentiel"
-            ? (fr ? "Menu, QR code, 20 plats, Appeler / WhatsApp / Itinéraire" : "Menu, QR code, 20 dishes, Call / WhatsApp / Directions")
+            ? (fr ? "1 restaurant, menu, QR code, 20 plats, commandes directes retrait et livraison, Appeler / WhatsApp / Itinéraire" : "1 restaurant, menu, QR code, 20 dishes, direct pickup and delivery orders, Call / WhatsApp / Directions")
             : key === "choice"
-            ? (fr ? "Plats illimités, commandes retrait et livraison, avis, statistiques" : "Unlimited dishes, pickup and delivery orders, reviews, statistics")
-            : (fr ? "Tout Choice, mise en avant, support prioritaire, plusieurs établissements" : "All of Choice, featured listing, priority support, several locations")
+            ? (fr ? "Plats illimités, commandes directes, offres flash, avis, statistiques de base, équipe de 2" : "Unlimited dishes, direct orders, flash deals, reviews, basic statistics, team of 2")
+            : (fr ? "Tout Choice, équipe de 5, statistiques avancées, mise en avant À la une, support prioritaire, plusieurs établissements" : "All of Choice, team of 5, advanced statistics, featured listing, priority support, several locations")
         }</span></span>
         <span>${key === "essentiel" ? `${t("free")} ${fr ? "jusqu'au" : "until"} ${FREE_UNTIL}<br>` : ""}${p.price.toLocaleString("fr-FR")} ${t("perMonth")}${
           r.plan === key ? `<br><span class="plan-badge">${fr ? "Ton offre" : "Your plan"}</span>` : ""}</span></div>`).join("")}
@@ -4784,7 +4785,7 @@ function openAdminOrder(id) {
 const FAQ = {
   fr: [
     ["Comment commander sans compte ?",
-     "Choisis un plat, ajoute-le au panier, puis valide la commande avec ton nom et ton numéro WhatsApp. Tu paies directement au restaurant, en retrait ou à la livraison."],
+     "On commande directement dans Zangora, pour tous les restaurants, même ceux en offre gratuite : choisis un plat, ajoute-le au panier, appuie sur Commander, écris ton nom, ton numéro WhatsApp et ton adresse si c'est une livraison. Tu reçois un code ZG-XXXX et tu paies le restaurant à la réception."],
     ["Comment scanner le QR code d'un restaurant ?",
      "Appuie sur le bouton vert Scanner en bas, pointe la caméra vers le QR code sur la table ou l'affiche du restaurant. Sa boutique s'ouvre directement."],
     ["Comment suivre ma commande ?",
@@ -4798,7 +4799,7 @@ const FAQ = {
     ["Comment voir ou changer l'email de mon compte ?",
      "Connecte-toi, puis regarde dans Compte sous ton nom, ou dans Paramètres → « Mon compte » → Email. Pour changer, appuie sur « Changer mon email » : un email de confirmation partira à la nouvelle adresse, et l'ancien email reste valable jusqu'à la confirmation."],
     ["Combien de plats puis-je publier gratuitement ?",
-     "Avec l'offre Essentiel, gratuite jusqu'au " + FREE_UNTIL + " : 20 plats, menu numérique et QR code. Choice (4 000 FCFA/mois) et Premium (7 000 FCFA/mois) donnent les plats illimités et les commandes en ligne."],
+     "Avec l'offre Essentiel, gratuite jusqu'au " + FREE_UNTIL + " puis 2 000 FCFA/mois : 1 restaurant, 20 plats, menu numérique, QR code, commandes directes en retrait et livraison, et boutons Appeler / WhatsApp / Itinéraire. Choice (4 000 FCFA/mois) ajoute les plats illimités, les offres flash, les avis, les statistiques de base et une équipe de 2. Premium (7 000 FCFA/mois) ajoute une équipe de 5, les statistiques avancées, la mise en avant À la une, le support prioritaire et plusieurs établissements."],
     ["Les coupons et réductions fonctionnent-ils ?",
      "Pas encore. Les coupons arrivent bientôt sur Zangora. Seuls les prix barrés décidés par le restaurant lui-même sont de vraies promotions."],
     ["Comment changer la langue ?",
@@ -4806,7 +4807,7 @@ const FAQ = {
   ],
   en: [
     ["How do I order with no account?",
-     "Pick a dish, add it to the cart, then confirm with your name and WhatsApp number. You pay the restaurant directly, on pickup or delivery."],
+     "You order directly in Zangora, from every restaurant, even those on the free plan: pick a dish, add it to the cart, tap Order, write your name, your WhatsApp number and your address for delivery. You get a ZG-XXXX code and pay the restaurant on receipt."],
     ["How do I scan a restaurant QR code?",
      "Tap the green Scan button at the bottom and point the camera at the QR code on the table or the restaurant poster. Its shop opens right away."],
     ["How do I track my order?",
@@ -4820,7 +4821,7 @@ const FAQ = {
     ["How do I see or change my account email?",
      "Log in, then look in Account under your name, or in Settings → “My account” → Email. To change it, tap “Change my email”: a confirmation email will be sent to the new address, and the old email stays valid until confirmation."],
     ["How many dishes can I publish for free?",
-     "With the Essentiel plan, free until March 31, 2027: 20 dishes, digital menu and QR code. Choice (4,000 FCFA/month) and Premium (7,000 FCFA/month) give unlimited dishes and online orders."],
+     "With the Essentiel plan, free until March 31, 2027 then 2,000 FCFA/month: 1 restaurant, 20 dishes, digital menu, QR code, direct pickup and delivery orders, and Call / WhatsApp / Directions buttons. Choice (4,000 FCFA/month) adds unlimited dishes, flash deals, reviews, basic statistics and a team of 2. Premium (7,000 FCFA/month) adds a team of 5, advanced statistics, featured listing, priority support and several locations."],
     ["Do coupons and discounts work?",
      "Not yet. Coupons are coming soon on Zangora. Only crossed-out prices set by the restaurant itself are real promotions."],
     ["How do I change the language?",
@@ -4844,7 +4845,7 @@ function openLegal(kind) {
     body = fr ? `<div class="legal-text"><h2>Conditions d'utilisation</h2>
       <p>Zangora met en relation les clients et les restaurants du Burkina Faso, de Côte d'Ivoire et du Togo. Le client consulte le menu, commande en retrait ou en livraison, et paie directement le restaurant. Zangora ne vend pas de repas et ne touche pas l'argent des commandes.</p>
       <h3>Restaurants</h3>
-      <p>Chaque restaurant est responsable de ses plats, de ses prix, de ses photos et de ses horaires. L'offre Essentiel est gratuite jusqu'au ${FREE_UNTIL}, puis 2 000 FCFA/mois. Choice coûte 4 000 FCFA/mois et Premium 7 000 FCFA/mois. Petit budget, petit accès ; gros budget, gros accès.</p>
+      <p>Chaque restaurant est responsable de ses plats, de ses prix, de ses photos et de ses horaires. Toutes les offres, y compris Essentiel, reçoivent les commandes directement dans Zangora, en retrait et en livraison si le restaurant l'active. L'offre Essentiel est gratuite jusqu'au ${FREE_UNTIL}, puis 2 000 FCFA/mois : 1 restaurant, 20 plats, menu, QR code et boutons de contact. Choice coûte 4 000 FCFA/mois et ajoute les plats illimités, les offres flash, les avis, les statistiques de base et une équipe de 2. Premium coûte 7 000 FCFA/mois et ajoute une équipe de 5, les statistiques avancées, la mise en avant À la une, le support prioritaire et plusieurs établissements.</p>
       <h3>Commandes et prix</h3>
       <p>Les prix affichés sont ceux du restaurant, en FCFA. Les frais de livraison éventuels sont fixés par le restaurant. Les coupons et bonus ne fonctionnent pas encore ; seuls les prix barrés décidés par le restaurant sont des promotions.</p>
       <h3>Bon usage</h3>
@@ -4852,7 +4853,7 @@ function openLegal(kind) {
     : `<div class="legal-text"><h2>Terms of use</h2>
       <p>Zangora connects customers with restaurants in Burkina Faso, Côte d'Ivoire and Togo. Customers browse the menu, order for pickup or delivery, and pay the restaurant directly. Zangora does not sell meals and never touches order money.</p>
       <h3>Restaurants</h3>
-      <p>Each restaurant is responsible for its dishes, prices, photos and opening hours. The Essentiel plan is free until March 31, 2027, then 2,000 FCFA/month. Choice costs 4,000 FCFA/month and Premium 7,000 FCFA/month. Small budget, small access; big budget, big access.</p>
+      <p>Each restaurant is responsible for its dishes, prices, photos and opening hours. Every plan, including Essentiel, receives orders directly in Zangora, for pickup and delivery if the restaurant enables it. The Essentiel plan is free until March 31, 2027, then 2,000 FCFA/month: 1 restaurant, 20 dishes, menu, QR code and contact buttons. Choice costs 4,000 FCFA/month and adds unlimited dishes, flash deals, reviews, basic statistics and a team of 2. Premium costs 7,000 FCFA/month and adds a team of 5, advanced statistics, featured listing, priority support and several locations.</p>
       <h3>Orders and prices</h3>
       <p>Prices shown are the restaurant's own prices, in FCFA. Any delivery fee is set by the restaurant. Coupons and bonuses do not work yet; only crossed-out prices set by the restaurant are promotions.</p>
       <h3>Fair use</h3>

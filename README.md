@@ -103,9 +103,9 @@ dans Cloudflare Pages → **Custom domains**, sans refaire le site.
 3. Crée ton restaurant, ajoute ta photo avec le bouton +, publie un plat.
 4. Section QR code : imprime ou partage ton affiche, scanne-la avec un
    autre téléphone : ta boutique s'ouvre.
-5. Passe une commande test depuis l'autre téléphone (offre Choice ou
-   Premium validée dans ton tableau administrateur pour les commandes
-   en ligne) et écoute la cloche des nouvelles commandes.
+5. Passe une commande test depuis l'autre téléphone : tous les
+   restaurants reçoivent les commandes directement dans Zangora, même
+   en Essentiel gratuit. Écoute la cloche des nouvelles commandes.
 
 ## Bon à savoir
 
