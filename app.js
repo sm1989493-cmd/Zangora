@@ -2746,6 +2746,8 @@ function closeAssistant() {
 async function sendAssistant(text) {
   const clean = String(text || "").trim().slice(0, 300);
   if (!clean) return;
+  try { localStorage.setItem("zangora_assistant_questions",
+    String(Number(localStorage.getItem("zangora_assistant_questions") || 0) + 1)); } catch (e) {}
   state.assistantMessages = state.assistantMessages || [];
   state.assistantMessages.push({ from: "user", text: clean, buttons: [] });
   state.assistantMessages.push({ from: "bot", text: "…", buttons: [], typing: true });
@@ -3307,80 +3309,461 @@ function startOrderPolling() {
 }
 
 /* ---------- Tableau administrateur (Aziz seul) ---------- */
-async function renderAdmin() {
+let adminTab = "overview";
+let adminData = null;
+let adminRestQuery = "", adminDishQuery = "", adminOrderFilter = "all";
+const ADMIN_IN_PROGRESS = ["nouvelle", "acceptee", "en_preparation", "prete"];
+function adminPlanBadge(plan) {
+  const p = PLANS[plan] || PLANS.essentiel;
+  return `<span class="adm-plan-badge adm-plan-${esc(plan || "essentiel")}">${plan === "premium" ? "👑 " : ""}${p.name}</span>`;
+}
+function adminDate(v, withTime) {
+  if (!v) return "—";
+  const d = new Date(v);
+  if (isNaN(d)) return "—";
   const fr = state.lang !== "en";
+  return d.toLocaleDateString(fr ? "fr-FR" : "en-GB",
+    { day: "numeric", month: fr ? "short" : "short", year: "numeric" }) +
+    (withTime ? ", " + d.toLocaleTimeString(fr ? "fr-FR" : "en-GB",
+      { hour: "2-digit", minute: "2-digit" }) : "");
+}
+async function adminWrite(table, values, id, okMsg) {
+  const fr = state.lang !== "en";
+  const { data, error } = await sb.from(table).update(values).eq("id", id).select("id");
+  if (error || !data || !data.length) {
+    toast(fr ? "Action refusée par la base (droits admin). Vérifie le schéma Supabase."
+             : "Action refused by the database (admin rights). Check the Supabase schema.");
+    return false;
+  }
+  toast(okMsg);
+  await loadData();
+  await renderAdmin(true);
+  return true;
+}
+async function renderAdmin(force) {
+  const fr = state.lang !== "en";
+  const L = (a, b) => fr ? a : b;
   if (!isAdmin()) {
-    $("#adminContent").innerHTML = `<div class="empty">${fr
-      ? "Cette page est réservée au patron de Zangora." : "This page is for the Zangora owner only."}</div>`;
+    $("#adminContent").innerHTML = `<div class="empty"><span class="empty-icon">🛡️</span>${L(
+      "Cette page est réservée au patron de Zangora.",
+      "This page is for the Zangora owner only.")}</div>`;
     return;
   }
-  $("#adminContent").innerHTML = `<h2 class="view-title">👑 ${fr ? "Mon tableau administrateur" : "My admin dashboard"}</h2><p class="muted">…</p>`;
-  const [rRes, dRes, oRes] = await Promise.all([
-    sb.from("restaurants").select("*").order("created_at", { ascending: false }),
-    sb.from("dishes").select("id, name, price, is_published, restaurant_id"),
-    sb.from("orders").select("*").order("created_at", { ascending: false }).limit(100)
-  ]);
-  const rests = rRes.data || [], dishes = dRes.data || [], orders = oRes.data || [];
-  const revenue = orders.filter((o) => o.status === "terminee").reduce((a, o) => a + o.total, 0);
-  $("#adminContent").innerHTML = `
-    <h2 class="view-title">👑 ${fr ? "Mon tableau administrateur" : "My admin dashboard"}</h2>
-    <div class="stat-grid">
-      <div class="stat-card"><b>${rests.length}</b>${t("restaurants")}</div>
-      <div class="stat-card"><b>${dishes.filter((d) => d.is_published).length}</b>${fr ? "Plats publiés" : "Published dishes"}</div>
-      <div class="stat-card"><b>${orders.length}</b>${t("orders")}</div>
-      <div class="stat-card"><b>${fcfa(revenue)}</b>${fr ? "Commandes terminées" : "Completed orders"}</div>
-    </div>
-    <div class="card">
-      <h3 style="margin-top:0">${t("restaurants")}</h3>
-      <input id="adminSearch" type="search" placeholder="${fr ? "Chercher un restaurant…" : "Search a restaurant…"}">
-      <div style="overflow-x:auto"><table class="admin-table">
-        <tr><th>${fr ? "Restaurant" : "Restaurant"}</th><th>${fr ? "Offre" : "Plan"}</th><th>${fr ? "État" : "Status"}</th><th></th></tr>
-        ${rests.map((r) => `<tr data-admin-row="${esc(norm(r.name + " " + r.city))}">
-          <td><strong>${esc(r.name)}</strong><br><span class="muted small">${esc(r.quartier || "")} ${esc(r.city)} · ${esc(r.whatsapp || "")}<br>${esc(r.owner_email || "")}</span></td>
-          <td><select data-admin-plan="${r.id}" style="width:auto;padding:6px">
-            ${Object.keys(PLANS).map((p) => `<option value="${p}" ${r.plan === p ? "selected" : ""}>${PLANS[p].name}</option>`).join("")}
-          </select><br><span class="muted small">${esc(r.plan_status)}</span></td>
-          <td>${r.is_active ? "✅" : "⛔"}</td>
-          <td><button class="btn small-btn" data-admin-validate="${r.id}">${fr ? "Valider" : "Approve"}</button>
-              <button class="btn small-btn ${r.is_active ? "danger" : "green"}" data-admin-toggle="${r.id}">
-                ${r.is_active ? (fr ? "Désactiver" : "Disable") : (fr ? "Activer" : "Enable")}</button></td>
-        </tr>`).join("") || `<tr><td colspan="4" class="muted">${t("emptyRestaurants")}</td></tr>`}
-      </table></div>
-    </div>
-    <div class="card">
-      <h3 style="margin-top:0">${fr ? "Dernières commandes" : "Latest orders"}</h3>
-      ${orders.slice(0, 20).map((o) => {
-        const r = rests.find((x) => x.id === o.restaurant_id);
-        return `<div class="kv"><span><strong>${esc(o.order_code)}</strong> · ${esc(r ? r.name : "")}<br>
-          <span class="muted small">${new Date(o.created_at).toLocaleString(fr ? "fr-FR" : "en-GB")}</span></span>
-          <span>${fcfa(o.total)}<br><span class="status-pill">${t("status_" + o.status)}</span></span></div>`;
-      }).join("") || `<p class="muted">${fr ? "Aucune commande pour le moment." : "No orders yet."}</p>`}
-    </div>
-    <div class="card">
-      <h3 style="margin-top:0">${fr ? "Lancement" : "Launch"}</h3>
-      <p class="muted">${fr
-        ? `Gratuit pour les restaurants jusqu'au ${FREE_UNTIL}. Annonce le lancement seulement quand tous les travaux sont finis.`
-        : `Free for restaurants until ${FREE_UNTIL}. Announce the launch only when all the work is finished.`}</p>
+  if (!adminData || force) {
+    $("#adminContent").innerHTML = `<div class="adm-hero"><p class="muted" style="color:#ddd">…</p></div>`;
+    const [rRes, dRes, oRes] = await Promise.all([
+      sb.from("restaurants").select("*").order("created_at", { ascending: false }),
+      sb.from("dishes").select("*").order("created_at", { ascending: false }),
+      sb.from("orders").select("*, order_items(dish_name, unit_price, quantity)")
+        .order("created_at", { ascending: false }).limit(500)
+    ]);
+    adminData = {
+      rests: rRes.data || [], dishes: dRes.data || [], orders: oRes.data || [],
+      error: rRes.error || dRes.error || oRes.error || null
+    };
+  }
+  const { rests, dishes, orders } = adminData;
+  const restName = (id) => { const r = rests.find((x) => x.id === id); return r ? r.name : "—"; };
+  const today = new Date().toDateString();
+  const ordersToday = orders.filter((o) => new Date(o.created_at).toDateString() === today);
+  const inProgress = orders.filter((o) => ADMIN_IN_PROGRESS.includes(o.status));
+  const clients = new Set(orders.map((o) =>
+    String(o.customer_phone || "").replace(/\D/g, "")).filter(Boolean));
+  const revenue = orders.filter((o) => o.status !== "annulee")
+    .reduce((a, o) => a + Number(o.total || 0), 0);
+  const subsUpcoming = rests.reduce((a, r) =>
+    a + ((PLANS[r.plan] || PLANS.essentiel).price), 0);
+  const pending = rests.filter((r) => r.plan_status === "en_attente");
+  const questions = Number(localStorage.getItem("zangora_assistant_questions") || 0);
+  const suggestions = loadJSON("zangora_suggestions", []);
+
+  const tabs = [
+    ["overview", "▦", L("Vue d'ensemble", "Overview")],
+    ["restaurants", "🏪", L("Restaurants", "Restaurants")],
+    ["dishes", "🍴", L("Plats", "Dishes")],
+    ["orders", "🧾", L("Commandes", "Orders")],
+    ["requests", "🛟", L("Demandes", "Requests")],
+    ["settings", "⚙️", L("Réglages", "Settings")]
+  ];
+  const stat = (icon, bg, value, label, sub) => `
+    <div class="adm-stat">
+      <span class="adm-stat-icon" style="background:${bg}">${icon}</span>
+      <div class="adm-stat-copy"><b class="${String(value).length > 9 ? "adm-stat-small" : ""}">${value}</b>
+      <strong>${label}</strong><small>${sub}</small></div>
     </div>`;
-  $("#adminSearch").oninput = (e) => {
-    const q = norm(e.target.value);
-    $$("#adminContent [data-admin-row]").forEach((row) =>
-      row.style.display = row.dataset.adminRow.includes(q) ? "" : "none");
+  const orderRow = (o) => `
+    <button class="adm-row" data-adm-order="${o.id}">
+      <span class="adm-row-main"><strong>${esc(o.order_code)} · ${esc(restName(o.restaurant_id))}</strong>
+      <small>${esc(o.customer_name || "")} · ${adminDate(o.created_at, true)}</small></span>
+      <span class="adm-row-side"><b>${fcfa(o.total)}</b>
+      <span class="status-pill ${o.status === "terminee" ? "done" : o.status === "annulee" ? "cancel" : ""}">${t("status_" + o.status)}</span></span>
+    </button>`;
+  const restRow = (r) => `
+    <button class="adm-row" data-adm-rest="${r.id}">
+      <span class="adm-row-main"><strong>${esc(r.name)}</strong>
+      <small>${esc(r.quartier ? r.quartier + ", " : "")}${esc(r.city)} · ${L("inscrit le", "joined")} ${adminDate(r.created_at)}</small></span>
+      <span class="adm-row-side">${adminPlanBadge(r.plan)}
+      <small class="${r.is_active ? "adm-on" : "adm-off"}">${r.is_active ? L("Actif", "Active") : L("Désactivé", "Disabled")}${r.plan_status === "en_attente" ? " · " + L("en attente", "pending") : ""}</small></span>
+    </button>`;
+
+  let body = "";
+  if (adminTab === "overview") {
+    const planRows = Object.keys(PLANS).map((key) => {
+      const list = rests.filter((r) => (r.plan || "essentiel") === key);
+      const pct = rests.length ? Math.round(list.length / rests.length * 100) : 0;
+      return `<div class="adm-plan-row">
+        <span class="adm-plan-name adm-plan-text-${key}">${PLANS[key].name}</span>
+        <span class="adm-bar"><i class="adm-bar-${key}" style="width:${pct}%"></i></span>
+        <span class="adm-plan-num">${list.length} · ${fcfa(list.length * PLANS[key].price)}/${L("mois", "month")}</span>
+      </div>`;
+    }).join("");
+    body = `
+    <div class="adm-stat-grid">
+      ${stat("🏪", "#ffe7e0", rests.length, L("Restaurants", "Restaurants"),
+        `${rests.filter((r) => r.is_active).length} ${L("actifs", "active")} · ${rests.filter((r) => !r.is_active).length} ${L("désactivés", "disabled")}`)}
+      ${stat("🍴", "#fff0e0", dishes.filter((d) => d.is_published).length, L("Plats publiés", "Published dishes"),
+        `${dishes.length} ${L("plats au total", "dishes in total")} · ${dishes.filter((d) => !d.is_published).length} ${L("masqués", "hidden")}`)}
+      ${stat("🧾", "#e2f5ec", orders.length, L("Commandes", "Orders"),
+        `${ordersToday.length} ${L("aujourd'hui", "today")} · ${inProgress.length} ${L("en cours", "in progress")}`)}
+      ${stat("👥", "#f1f1f1", clients.size, L("Clients", "Customers"),
+        L("Numéros différents ayant commandé", "Different numbers that ordered"))}
+      ${stat("👛", "#e2f5ec", fcfa(revenue), L("Revenus des commandes", "Order revenue"),
+        L("Payés directement aux restaurants", "Paid directly to restaurants"))}
+      ${stat("📈", "#ffe7e0", fcfa(subsUpcoming), L("Abonnements à venir", "Upcoming subscriptions"),
+        L("Si chaque vrai restaurant paie son offre actuelle", "If every real restaurant pays its current plan"))}
+      ${stat("👑", "#fff7db", pending.length, L("Offres en attente", "Pending plans"),
+        pending.length ? L("À valider dans Demandes", "To approve in Requests")
+                       : L("Aucune validation en attente", "No approval pending"))}
+      ${stat("❓", "#f1f1f1", questions, L("Questions reçues", "Questions received"),
+        L("Posées à l'assistant Zangora sur ce téléphone", "Asked to the Zangora assistant on this phone"))}
+    </div>
+    <section class="adm-card">
+      <h3>${L("Restaurants par offre", "Restaurants by plan")}</h3>
+      <p class="muted">${L(
+        `Vrais restaurants seulement. Gratuit jusqu'au ${FREE_UNTIL}, puis les abonnements commencent.`,
+        `Real restaurants only. Free until March 31, 2027, then subscriptions begin.`)}</p>
+      ${planRows}
+    </section>
+    <section class="adm-card">
+      <div class="adm-card-head"><h3>${L("Dernières commandes", "Latest orders")}</h3>
+        <button class="link-btn" data-adm-tab="orders">${L("Voir tout", "See all")}</button></div>
+      ${orders.slice(0, 5).map(orderRow).join("") ||
+        `<p class="muted">${L("Aucune commande pour le moment.", "No orders yet.")}</p>`}
+    </section>
+    <section class="adm-card">
+      <div class="adm-card-head"><h3>${L("Restaurants récents", "Recent restaurants")}</h3>
+        <button class="link-btn" data-adm-tab="restaurants">${L("Voir tout", "See all")}</button></div>
+      ${rests.slice(0, 5).map(restRow).join("") ||
+        `<p class="muted">${t("emptyRestaurants")}</p>`}
+    </section>`;
+  } else if (adminTab === "restaurants") {
+    const q = norm(adminRestQuery);
+    const list = rests.filter((r) => !q ||
+      norm(`${r.name} ${r.quartier || ""} ${r.city} ${r.owner_email || ""}`).includes(q));
+    body = `<section class="adm-card">
+      <h3>${L("Tous les restaurants", "All restaurants")} · ${rests.length}</h3>
+      <input id="admRestSearch" type="search" value="${esc(adminRestQuery)}"
+        placeholder="${L("Chercher un restaurant, une ville, un email…", "Search a restaurant, city, email…")}">
+      <div class="adm-list">${list.map(restRow).join("") ||
+        `<p class="muted">${L("Aucun restaurant trouvé.", "No restaurant found.")}</p>`}</div>
+    </section>`;
+  } else if (adminTab === "dishes") {
+    const q = norm(adminDishQuery);
+    const list = dishes.filter((d) => !q ||
+      norm(`${d.name} ${d.category || ""} ${restName(d.restaurant_id)}`).includes(q));
+    body = `<section class="adm-card">
+      <h3>${L("Modération des plats", "Dish moderation")} · ${dishes.length}</h3>
+      <input id="admDishSearch" type="search" value="${esc(adminDishQuery)}"
+        placeholder="${L("Chercher un plat ou un restaurant…", "Search a dish or restaurant…")}">
+      <div class="adm-list">${list.map((d) => `
+        <div class="adm-dish-row">
+          ${d.photo_url ? `<img src="${esc(d.photo_url)}" alt="">`
+            : `<span class="adm-dish-ph">${CATEGORY_ICONS[d.category] || "🍛"}</span>`}
+          <span class="adm-row-main"><strong>${esc(d.name)}</strong>
+            <small>${esc(restName(d.restaurant_id))} · ${esc(d.category || "")} · ${fcfa(d.price)}</small>
+            <small class="${d.is_published ? "adm-on" : "adm-off"}">${d.is_published
+              ? L("Publié", "Published") : L("Masqué", "Hidden")}</small></span>
+          <span class="adm-actions">
+            <button class="btn small-btn" data-adm-dish-toggle="${d.id}">${d.is_published
+              ? L("Masquer", "Hide") : L("Publier", "Publish")}</button>
+            <button class="btn small-btn danger" data-adm-dish-del="${d.id}">${L("Supprimer", "Delete")}</button>
+          </span>
+        </div>`).join("") ||
+        `<p class="muted">${L("Aucun plat pour le moment.", "No dishes yet.")}</p>`}</div>
+    </section>`;
+  } else if (adminTab === "orders") {
+    const filters = [["all", L("Toutes", "All")],
+      ["nouvelle", t("status_nouvelle")], ["acceptee", t("status_acceptee")],
+      ["en_preparation", t("status_en_preparation")], ["prete", t("status_prete")],
+      ["terminee", t("status_terminee")], ["annulee", t("status_annulee")]];
+    const list = orders.filter((o) => adminOrderFilter === "all" || o.status === adminOrderFilter);
+    body = `<section class="adm-card">
+      <h3>${L("Toutes les commandes", "All orders")} · ${orders.length}</h3>
+      <div class="order-filter-chips">${filters.map(([key, label]) =>
+        `<button class="cat-chip ${adminOrderFilter === key ? "active" : ""}"
+          data-adm-order-filter="${key}">${label}</button>`).join("")}</div>
+      <div class="adm-list">${list.map(orderRow).join("") ||
+        `<p class="muted">${L("Aucune commande dans ce statut.", "No orders with this status.")}</p>`}</div>
+    </section>`;
+  } else if (adminTab === "requests") {
+    body = `
+    <section class="adm-card">
+      <h3>${L("Demandes d'offre en attente", "Pending plan requests")} · ${pending.length}</h3>
+      ${pending.length ? pending.map((r) => `
+        <div class="adm-request">
+          <span class="adm-row-main"><strong>${esc(r.name)}</strong>
+            <small>${esc(r.quartier ? r.quartier + ", " : "")}${esc(r.city)} · ${esc(r.owner_email || "")}</small>
+            <small>${L("Offre demandée", "Requested plan")} : ${adminPlanBadge(r.plan)}</small></span>
+          <span class="adm-actions">
+            <button class="btn small-btn green" data-adm-approve="${r.id}">${L("Valider", "Approve")}</button>
+            <button class="btn small-btn danger" data-adm-refuse="${r.id}">${L("Refuser", "Refuse")}</button>
+          </span>
+        </div>`).join("")
+        : `<div class="empty"><span class="empty-icon">🛟</span>${L(
+            "Aucune demande en attente. Quand un restaurant choisira Choice ou Premium, sa demande apparaîtra ici.",
+            "No pending request. When a restaurant chooses Choice or Premium, its request will appear here.")}</div>`}
+    </section>
+    <section class="adm-card">
+      <h3>${L("Suggestions reçues sur ce téléphone", "Suggestions received on this phone")} · ${suggestions.length}</h3>
+      ${suggestions.length ? suggestions.map((s, i) => `
+        <div class="adm-request">
+          <span class="adm-row-main"><strong>${esc(s.text || "")}</strong>
+            <small>${adminDate(s.at, true)}</small></span>
+          <button class="btn small-btn danger" data-adm-suggestion-del="${i}">${L("Supprimer", "Delete")}</button>
+        </div>`).join("")
+        : `<p class="muted">${L(
+            "Aucune suggestion gardée sur ce téléphone. Les suggestions des visiteurs restent sur leur téléphone pour le moment, il n'y a pas encore de boîte de réception centrale.",
+            "No suggestion saved on this phone. Visitors' suggestions stay on their phone for now; there is no central inbox yet.")}</p>`}
+    </section>`;
+  } else {
+    const ann = loadJSON("zangora_launch_announcement", { on: false, text: "" });
+    body = `
+    <section class="adm-card">
+      <h3>${L("Annonce de lancement", "Launch announcement")}</h3>
+      <p class="muted">${L(
+        "Éteinte par défaut. Annonce le lancement seulement quand tous les travaux sont finis. Pour le moment, ce réglage reste gardé sur ce téléphone : il ne s'affiche pas encore chez les visiteurs.",
+        "Off by default. Announce the launch only when all the work is finished. For now, this setting stays on this phone: it does not show to visitors yet.")}</p>
+      <label class="adm-switch-row"><span>${L("Annonce activée", "Announcement on")}</span>
+        <span class="switch"><input type="checkbox" id="admAnnOn" ${ann.on ? "checked" : ""}><i></i></span></label>
+      <label>${L("Texte de l'annonce", "Announcement text")}
+        <textarea id="admAnnText" rows="3" maxlength="300"
+          placeholder="${L("Ex. Zangora est lancé à Benogo !", "E.g. Zangora is live in Benogo!")}">${esc(ann.text || "")}</textarea></label>
+      <button class="btn primary full" id="admAnnSave">${L("Enregistrer", "Save")}</button>
+    </section>
+    <section class="adm-card">
+      <h3>${L("Réglages du site", "Site settings")}</h3>
+      <div class="kv"><span>${L("Support", "Support")}</span><span>${L("Bientôt disponible", "Coming soon")}</span></div>
+      <div class="kv"><span>${t("language")}</span>
+        <button class="btn small-btn" id="admLang">🌐 ${state.lang.toUpperCase()}</button></div>
+      <div class="kv"><span>${L("Restaurants", "Restaurants")}</span>
+        <span>${L(`Gratuit jusqu'au ${FREE_UNTIL}`, "Free until March 31, 2027")}</span></div>
+      <div class="kv"><span>${L("Offres ensuite", "Plans after that")}</span>
+        <span>Essentiel ${fcfa(2000)} · Choice ${fcfa(4000)} · Premium ${fcfa(7000)}/${L("mois", "month")}</span></div>
+      <div class="row-gap">
+        <button class="btn" data-legal="help">${t("help")}</button>
+        <button class="btn" data-legal="terms">${t("terms")}</button>
+        <button class="btn" data-legal="privacy">${t("privacy")}</button>
+      </div>
+    </section>`;
+  }
+
+  $("#adminContent").innerHTML = `
+    <div class="adm-hero">
+      <button class="adm-back" data-adm-account>← ${L("Mon compte", "My account")}</button>
+      <div class="adm-hero-row">
+        <span class="adm-shield" aria-hidden="true">🛡️</span>
+        <div class="adm-hero-copy">
+          <h2>${L("Tableau administrateur", "Admin dashboard")}</h2>
+          <p>${L("Bonjour Aziz, patron de Zangora. Ton écran à part : les restaurants et les clients ne le voient jamais.",
+                 "Hello Aziz, owner of Zangora. Your separate screen: restaurants and customers never see it.")}</p>
+        </div>
+        <button class="adm-globe" id="admGlobe" title="Français / English">🌐<small>${state.lang.toUpperCase()}</small></button>
+      </div>
+    </div>
+    <nav class="adm-tabs" aria-label="Admin">
+      ${tabs.map(([key, icon, label]) => `
+        <button class="adm-tab ${adminTab === key ? "active" : ""}" data-adm-tab="${key}">
+          <span aria-hidden="true">${icon}</span> ${label}${
+          key === "orders" && inProgress.length
+            ? `<em class="adm-tab-badge">${inProgress.length}</em>` : ""}${
+          key === "requests" && pending.length
+            ? `<em class="adm-tab-badge">${pending.length}</em>` : ""}
+        </button>`).join("")}
+    </nav>
+    ${adminData.error ? `<div class="config-banner" style="margin:12px 0">${L(
+      "La base a refusé une partie des données admin. Vérifie que le schéma Supabase avec les droits admin est bien exécuté.",
+      "The database refused part of the admin data. Check that the Supabase schema with admin rights has been run.")}</div>` : ""}
+    <div class="adm-body">${body}</div>`;
+
+  const activeTab = $("#adminContent .adm-tab.active");
+  if (activeTab) activeTab.scrollIntoView({ block: "nearest", inline: "center" });
+  $$("#adminContent [data-adm-tab]").forEach((b) => b.onclick = () => {
+    adminTab = b.dataset.admTab; renderAdmin();
+  });
+  $("[data-adm-account]").onclick = () => showView("account");
+  $("#admGlobe").onclick = () => { toggleLang(); renderAdmin(); };
+
+  const restSearch = $("#admRestSearch");
+  if (restSearch) restSearch.oninput = (e) => {
+    adminRestQuery = e.target.value;
+    const pos = e.target.selectionStart;
+    renderAdmin().then(() => {
+      const el = $("#admRestSearch"); if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    });
   };
-  $$("#adminContent [data-admin-validate]").forEach((b) =>
-    b.onclick = async () => {
-      const plan = $(`[data-admin-plan="${b.dataset.adminValidate}"]`).value;
-      await sb.from("restaurants")
-        .update({ plan, plan_status: "actif" }).eq("id", b.dataset.adminValidate);
-      toast(fr ? "Offre validée" : "Plan approved");
-      await loadData(); renderAdmin();
+  const dishSearch = $("#admDishSearch");
+  if (dishSearch) dishSearch.oninput = (e) => {
+    adminDishQuery = e.target.value;
+    const pos = e.target.selectionStart;
+    renderAdmin().then(() => {
+      const el = $("#admDishSearch"); if (el) { el.focus(); el.setSelectionRange(pos, pos); }
     });
-  $$("#adminContent [data-admin-toggle]").forEach((b) =>
-    b.onclick = async () => {
-      const r = rests.find((x) => x.id === b.dataset.adminToggle);
-      await sb.from("restaurants").update({ is_active: !r.is_active }).eq("id", r.id);
-      await loadData(); renderAdmin();
-    });
+  };
+  $$("#adminContent [data-adm-order-filter]").forEach((b) => b.onclick = () => {
+    adminOrderFilter = b.dataset.admOrderFilter; renderAdmin();
+  });
+  $$("#adminContent [data-adm-rest]").forEach((b) =>
+    b.onclick = () => openAdminRestaurant(b.dataset.admRest));
+  $$("#adminContent [data-adm-order]").forEach((b) =>
+    b.onclick = () => openAdminOrder(b.dataset.admOrder));
+  $$("#adminContent [data-adm-dish-toggle]").forEach((b) => b.onclick = async () => {
+    const d = dishes.find((x) => x.id === b.dataset.admDishToggle);
+    if (d) await adminWrite("dishes", { is_published: !d.is_published }, d.id,
+      d.is_published ? L("Plat masqué", "Dish hidden") : L("Plat publié", "Dish published"));
+  });
+  $$("#adminContent [data-adm-dish-del]").forEach((b) => b.onclick = async () => {
+    const d = dishes.find((x) => x.id === b.dataset.admDishDel);
+    if (!d || !confirm(L(`Supprimer définitivement « ${d.name} » ?`,
+                         `Permanently delete “${d.name}”?`))) return;
+    const { data, error } = await sb.from("dishes").delete().eq("id", d.id).select("id");
+    if (error || !data || !data.length) {
+      toast(L("Suppression refusée par la base (droits admin).",
+              "Deletion refused by the database (admin rights)."));
+      return;
+    }
+    toast(L("Plat supprimé", "Dish deleted"));
+    await loadData(); await renderAdmin(true);
+  });
+  $$("#adminContent [data-adm-approve]").forEach((b) => b.onclick = async () => {
+    const r = rests.find((x) => x.id === b.dataset.admApprove);
+    if (r) await adminWrite("restaurants", { plan_status: "actif" }, r.id,
+      L("Offre validée", "Plan approved"));
+  });
+  $$("#adminContent [data-adm-refuse]").forEach((b) => b.onclick = async () => {
+    const r = rests.find((x) => x.id === b.dataset.admRefuse);
+    if (!r || !confirm(L(`Refuser la demande de « ${r.name} » ? Il repassera en Essentiel.`,
+                         `Refuse “${r.name}”'s request? It will go back to Essentiel.`))) return;
+    await adminWrite("restaurants", { plan: "essentiel", plan_status: "actif" }, r.id,
+      L("Demande refusée, retour en Essentiel", "Request refused, back to Essentiel"));
+  });
+  $$("#adminContent [data-adm-suggestion-del]").forEach((b) => b.onclick = () => {
+    const list = loadJSON("zangora_suggestions", []);
+    list.splice(Number(b.dataset.admSuggestionDel), 1);
+    saveJSON("zangora_suggestions", list);
+    renderAdmin();
+  });
+  const annSave = $("#admAnnSave");
+  if (annSave) annSave.onclick = () => {
+    saveJSON("zangora_launch_announcement",
+      { on: $("#admAnnOn").checked, text: $("#admAnnText").value.trim() });
+    toast(L("Annonce enregistrée sur ce téléphone", "Announcement saved on this phone"));
+  };
+  const admLang = $("#admLang");
+  if (admLang) admLang.onclick = () => { toggleLang(); renderAdmin(); };
+}
+
+function openAdminRestaurant(id) {
+  const fr = state.lang !== "en";
+  const L = (a, b) => fr ? a : b;
+  const r = (adminData.rests || []).find((x) => x.id === id);
+  if (!r) return;
+  const rDishes = adminData.dishes.filter((d) => d.restaurant_id === id);
+  const rOrders = adminData.orders.filter((o) => o.restaurant_id === id);
+  $("#formSheet").innerHTML = `
+    <button class="sheet-close" data-close aria-label="×">×</button>
+    <h2>${esc(r.name)}</h2>
+    <p class="muted">${esc(r.quartier ? r.quartier + ", " : "")}${esc(r.city)}, ${esc(r.country)}</p>
+    <div class="kv"><span>${L("Responsable", "Owner")}</span><span>${esc(r.owner_name || "—")}</span></div>
+    <div class="kv"><span>Email</span><span>${esc(r.owner_email || "—")}</span></div>
+    <div class="kv"><span>WhatsApp</span><span>${esc(r.whatsapp || "—")}</span></div>
+    <div class="kv"><span>${L("Inscrit le", "Joined")}</span><span>${adminDate(r.created_at)}</span></div>
+    <div class="kv"><span>${L("État", "Status")}</span>
+      <span class="${r.is_active ? "adm-on" : "adm-off"}">${r.is_active
+        ? L("Actif", "Active") : L("Désactivé", "Disabled")} · ${esc(r.plan_status)}</span></div>
+    <div class="kv"><span>${L("Plats", "Dishes")}</span>
+      <span>${rDishes.filter((d) => d.is_published).length} ${L("publiés", "published")} / ${rDishes.length}</span></div>
+    <div class="kv"><span>${L("Commandes", "Orders")}</span><span>${rOrders.length}</span></div>
+    <label>${L("Offre", "Plan")}
+      <select id="admRestPlan">${Object.keys(PLANS).map((p) =>
+        `<option value="${p}" ${r.plan === p ? "selected" : ""}>${PLANS[p].name} · ${fcfa(PLANS[p].price)}/${L("mois", "month")}</option>`).join("")}
+      </select></label>
+    <div class="row-gap">
+      <button class="btn primary" id="admRestValidate">${L("Valider l'offre", "Approve plan")}</button>
+      <button class="btn ${r.is_active ? "danger" : "green"}" id="admRestToggle">${r.is_active
+        ? L("Désactiver", "Disable") : L("Activer", "Enable")}</button>
+      ${r.is_active ? `<button class="btn" id="admRestShop">${t("seeShop")}</button>` : ""}
+    </div>
+    ${rDishes.length ? `<h3>${L("Ses plats", "Its dishes")}</h3>
+      ${rDishes.slice(0, 10).map((d) => `<div class="kv"><span>${esc(d.name)}</span>
+        <span>${fcfa(d.price)} · ${d.is_published ? L("publié", "published") : L("masqué", "hidden")}</span></div>`).join("")}` : ""}
+    ${rOrders.length ? `<h3>${L("Ses dernières commandes", "Its latest orders")}</h3>
+      ${rOrders.slice(0, 5).map((o) => `<div class="kv"><span><strong>${esc(o.order_code)}</strong>
+        <small class="muted"> ${adminDate(o.created_at, true)}</small></span>
+        <span>${fcfa(o.total)} · ${t("status_" + o.status)}</span></div>`).join("")}` : ""}`;
+  $("#formModal").hidden = false;
+  $("#admRestValidate").onclick = async () => {
+    const ok = await adminWrite("restaurants",
+      { plan: $("#admRestPlan").value, plan_status: "actif" }, r.id,
+      L("Offre validée", "Plan approved"));
+    if (ok) $("#formModal").hidden = true;
+  };
+  $("#admRestToggle").onclick = async () => {
+    const ok = await adminWrite("restaurants", { is_active: !r.is_active }, r.id,
+      r.is_active ? L("Restaurant désactivé", "Restaurant disabled")
+                  : L("Restaurant activé", "Restaurant enabled"));
+    if (ok) $("#formModal").hidden = true;
+  };
+  const shopBtn = $("#admRestShop");
+  if (shopBtn) shopBtn.onclick = () => { $("#formModal").hidden = true; openShop(r.id); };
+}
+
+function openAdminOrder(id) {
+  const fr = state.lang !== "en";
+  const L = (a, b) => fr ? a : b;
+  const o = (adminData.orders || []).find((x) => x.id === id);
+  if (!o) return;
+  const r = adminData.rests.find((x) => x.id === o.restaurant_id);
+  const items = o.order_items || [];
+  $("#formSheet").innerHTML = `
+    <button class="sheet-close" data-close aria-label="×">×</button>
+    <h2>${esc(o.order_code)}</h2>
+    <p class="muted">${esc(r ? r.name : "—")} · ${adminDate(o.created_at, true)}</p>
+    <div class="kv"><span>${L("Client", "Customer")}</span><span>${esc(o.customer_name || "")}</span></div>
+    <div class="kv"><span>${L("Numéro", "Phone")}</span><span>${esc(o.customer_phone || "")}</span></div>
+    <div class="kv"><span>${L("Mode", "Mode")}</span>
+      <span>${o.mode === "livraison" ? t("delivery") : t("pickup")}</span></div>
+    ${o.address ? `<div class="kv"><span>${t("address")}</span><span>${esc(o.address)}</span></div>` : ""}
+    ${o.note ? `<div class="kv"><span>${L("Note", "Note")}</span><span>${esc(o.note)}</span></div>` : ""}
+    <h3>${L("Plats commandés", "Ordered dishes")}</h3>
+    ${items.length ? items.map((i) => `<div class="kv">
+      <span>${i.quantity} × ${esc(i.dish_name)}</span>
+      <span>${fcfa(i.unit_price * i.quantity)}</span></div>`).join("")
+      : `<p class="muted">${L("Détail des plats indisponible.", "Dish details unavailable.")}</p>`}
+    <div class="kv"><span>${t("subtotal")}</span><span>${fcfa(o.subtotal)}</span></div>
+    <div class="kv"><span>${t("deliveryFee")}</span><span>${fcfa(o.delivery_fee)}</span></div>
+    <div class="kv total"><span>${t("total")}</span><span>${fcfa(o.total)}</span></div>
+    <label>${L("Statut de la commande", "Order status")}
+      <select id="admOrderStatus">${["nouvelle", "acceptee", "en_preparation", "prete", "terminee", "annulee"]
+        .map((s) => `<option value="${s}" ${o.status === s ? "selected" : ""}>${t("status_" + s)}</option>`).join("")}
+      </select></label>
+    <button class="btn primary full" id="admOrderSave">${L("Enregistrer le statut", "Save status")}</button>`;
+  $("#formModal").hidden = false;
+  $("#admOrderSave").onclick = async () => {
+    const ok = await adminWrite("orders",
+      { status: $("#admOrderStatus").value, updated_at: new Date().toISOString() }, o.id,
+      L("Statut enregistré", "Status saved"));
+    if (ok) $("#formModal").hidden = true;
+  };
 }
 
 /* ---------- Aide, FAQ, pages légales ---------- */
@@ -3535,6 +3918,7 @@ function applyLang() {
   if (!$("#view-account").hidden) renderAccount();
   if (!$("#view-cart").hidden) renderCart();
   if (!$("#view-orders").hidden) renderOrders();
+  if (!$("#view-admin").hidden) renderAdmin();
   renderScannerText();
   if (state.scanOpen) renderScannerList();
   const fab = $("#assistantFab");
