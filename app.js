@@ -62,7 +62,7 @@ const I18N = {
     scanTitle: "Scanner le QR code", scanSub: "Pointe la caméra vers le QR code du restaurant.",
     startCamera: "Ouvrir la caméra", stopCamera: "Arrêter",
     scanManual: "Ou écris le code du restaurant", openShop: "Ouvrir la boutique",
-    home: "Accueil", scan: "Scanner", orders: "Commandes", account: "Compte",
+    home: "Accueil", boutique: "Boutique", scan: "Scanner", orders: "Commandes", account: "Compte",
     searchPh: "Chercher un plat, un restaurant…",
     configBanner: "Configuration en cours : les comptes et les commandes seront actifs dès que le patron de Zangora aura fini le branchement. L'accueil reste visible.",
     emptyRestaurants: "Les premiers restaurants arrivent bientôt.",
@@ -118,7 +118,7 @@ const I18N = {
     scanTitle: "Scan the QR code", scanSub: "Point the camera at the restaurant QR code.",
     startCamera: "Open camera", stopCamera: "Stop",
     scanManual: "Or type the restaurant code", openShop: "Open the shop",
-    home: "Home", scan: "Scan", orders: "Orders", account: "Account",
+    home: "Home", boutique: "Shop", scan: "Scan", orders: "Orders", account: "Account",
     searchPh: "Search a dish, a restaurant…",
     configBanner: "Setup in progress: accounts and orders will go live once the Zangora owner finishes connecting the service. The home page stays visible.",
     emptyRestaurants: "The first restaurants are coming soon.",
@@ -169,7 +169,7 @@ const state = {
   mode: "retrait",
   category: "Tous",
   sort: "default", onlyPromo: false, onlyOpen: false, onlyFreeDelivery: false,
-  homeTab: "forYou", recommendTab: "forYou",
+  homeTab: "forYou", recommendTab: "forYou", boutiqueFilter: "all", boutiqueCategory: "Tous",
   query: "",
   city: "", quartier: "",
   restaurants: [],
@@ -302,9 +302,10 @@ function matchesQuery(text) {
 
 /* ---------- Accueil ---------- */
 function homeText(frText, enText) { return state.lang === "en" ? enText : frText; }
-function dishMatchesHomeCategory(d) {
-  if (state.category === "Tous" || state.category === "Tout") return true;
-  const words = HOME_CATEGORY_WORDS[state.category] || [norm(state.category)];
+function dishMatchesHomeCategory(d, category) {
+  const cat = category || state.category;
+  if (cat === "Tous" || cat === "Tout") return true;
+  const words = HOME_CATEGORY_WORDS[cat] || [norm(cat)];
   const haystack = norm(`${d.category || ""} ${d.name || ""} ${d.description || ""}`);
   return words.some((w) => haystack.includes(norm(w)));
 }
@@ -547,26 +548,7 @@ function setupBannerCarousel() {
     track.addEventListener(event, pause, { passive: true }));
   start();
 }
-let revealObserver = null;
-function setupHomeReveal() {
-  const items = $$("#view-home .reveal, #view-home .reveal-card");
-  if (!("IntersectionObserver" in window) ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    items.forEach((el) => el.classList.add("in"));
-    return;
-  }
-  if (!revealObserver) {
-    revealObserver = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (entry.isIntersecting) {
-          entry.target.classList.add("in");
-          revealObserver.unobserve(entry.target);
-        }
-      });
-    }, { threshold: 0.08, rootMargin: "0px 0px -24px 0px" });
-  }
-  items.forEach((el) => { if (!el.classList.contains("in")) revealObserver.observe(el); });
-}
+function setupHomeReveal() { setupReveal("#view-home"); }
 function scrollHomeTo(name) {
   const targets = {
     top: $("#homeTabs"), flash: $("#flashSection"), featured: $("#featuredSection"),
@@ -727,6 +709,7 @@ function renderHome() {
   }
   updateCartBadge();
   setupHomeReveal();
+  if (!$("#view-boutique").hidden) renderBoutique();
 }
 function updateFlashCountdown() {
   const el = $("#flashCountdown");
@@ -741,7 +724,168 @@ function updateFlashCountdown() {
 }
 setInterval(() => { if (!$("#view-home").hidden) updateFlashCountdown(); }, 1000);
 
-/* ---------- Boutique ---------- */
+
+let revealObserver = null;
+/* ---------- Écran Boutique : catégories + tous les restaurants ---------- */
+function boutiqueCategoryLabel(name) {
+  if (state.lang !== "en") return name;
+  return ({ "Tous": "All", "Grillades": "Grills", "Poulet": "Chicken", "Riz": "Rice",
+    "Poisson": "Fish", "Burgers": "Burgers", "Pizza": "Pizza", "Pâtes": "Pasta",
+    "Boissons": "Drinks", "Desserts": "Desserts", "Salades": "Salads", "Viandes": "Meats" }[name] || name);
+}
+function boutiqueRestaurantCardHTML(r) {
+  const fr = state.lang !== "en";
+  const rating = ratingOf(r.id);
+  const status = openStatus(r);
+  const ownDish = state.dishes.find((d) => d.restaurant_id === r.id && d.photo_url);
+  const photoUrl = r.photo_url || (ownDish ? ownDish.photo_url : "");
+  const initial = esc((r.name || "Z").trim()[0].toUpperCase());
+  const photo = photoUrl
+    ? `<img class="boutique-cover" src="${esc(photoUrl)}" alt="" loading="lazy">`
+    : `<span class="boutique-cover boutique-cover-empty" aria-hidden="true"><span class="boutique-initial">${initial}</span></span>`;
+  const prep = Number(r.prep_minutes ?? r.preparation_minutes ?? r.prep_time_minutes);
+  const planBadge = r.plan === "premium" || r.plan === "choice"
+    ? `<span class="boutique-plan plan-${esc(r.plan)}">👑 ${PLANS[r.plan].name}</span>` : "";
+  const delivery = r.delivery_enabled
+    ? (r.delivery_fee > 0
+        ? `🛵 ${t("delivery")} ${fcfa(r.delivery_fee)}`
+        : `🛵 ${fr ? "Livraison gratuite" : "Free delivery"}`)
+    : (fr ? "Retrait seulement" : "Pickup only");
+  return `<button class="boutique-card reveal-card" data-shop="${r.id}">
+    <span class="boutique-photo-wrap">${photo}
+      <span class="boutique-status ${status.open ? "is-open" : "is-closed"}">${status.open ? t("open") : t("closed")}</span>
+      ${r.plan === "premium" ? `<span class="boutique-featured">👑 ${fr ? "À la une" : "Featured"}</span>` : ""}
+    </span>
+    <span class="boutique-body">
+      <span class="boutique-name-row"><span class="boutique-name">${esc(r.name)}</span>${planBadge}</span>
+      <span class="boutique-place">${esc(r.quartier || "")}${r.quartier ? ", " : ""}${esc(r.city)}${r.description ? ` · ${esc(r.description)}` : ""}</span>
+      ${(rating || (Number.isFinite(prep) && prep > 0)) ? `<span class="boutique-meta">
+        ${rating ? `<span><span class="star">★ ${rating.avg}</span> <span class="muted">(${rating.count})</span></span>` : ""}
+        ${Number.isFinite(prep) && prep > 0 ? `<span>◷ ${fr ? "Prêt en" : "Ready in"} ~${prep} min</span>` : ""}
+      </span>` : ""}
+      <span class="boutique-open-line ${status.open ? "is-open" : "is-closed"}">${esc(status.label)}
+        <span class="boutique-delivery">${delivery}</span></span>
+    </span></button>`;
+}
+function renderBoutique() {
+  const box = $("#boutiqueContent");
+  if (!box) return;
+  const fr = state.lang !== "en";
+  const countFor = (name) => state.dishes.filter((d) =>
+    restaurantById(d.restaurant_id) && dishMatchesHomeCategory(d, name)).length;
+  const banner = state.myRestaurant
+    ? `<button class="boutique-banner is-restaurant reveal" data-action="my-dishes">
+         <span class="boutique-banner-icon" aria-hidden="true">🍴</span>
+         <span class="boutique-banner-copy"><strong>${fr ? "Mes plats publiés" : "My published dishes"}</strong>
+         <small>${fr ? "Retrouve, modifie ou masque tes plats dans ton compte restaurant."
+                      : "Find, edit or hide your dishes in your restaurant account."}</small></span>
+         <span class="boutique-banner-arrow" aria-hidden="true">›</span></button>`
+    : `<button class="boutique-banner reveal" data-action="restaurant-cta">
+         <span class="boutique-banner-icon" aria-hidden="true">🏪</span>
+         <span class="boutique-banner-copy"><strong>${t("restaurantCta")}</strong>
+         <small>${t("restaurantCtaSub")}</small></span>
+         <span class="boutique-banner-arrow" aria-hidden="true">›</span></button>`;
+  const categories = HOME_CATEGORIES.map(([name, icon, color]) => {
+    const n = countFor(name);
+    return `<button class="boutique-cat ${state.boutiqueCategory === name ? "active" : ""}" data-boutique-cat="${esc(name)}">
+      <span class="boutique-cat-circle" style="background:${color}">${icon}</span>
+      <span class="boutique-cat-name">${boutiqueCategoryLabel(name)}</span>
+      <small>${n} ${fr ? (n > 1 ? "plats" : "plat") : (n === 1 ? "dish" : "dishes")}</small></button>`;
+  }).join("");
+  const locationMatches = (r) =>
+    (!state.city || r.city === state.city) &&
+    (!state.quartier || (r.quartier || "").trim() === state.quartier);
+  const categoryDishIds = new Set(state.dishes
+    .filter((d) => dishMatchesHomeCategory(d, state.boutiqueCategory))
+    .map((d) => d.restaurant_id));
+  let rests = state.restaurants.filter((r) => {
+    if (!locationMatches(r)) return false;
+    if (state.boutiqueCategory !== "Tous" && !categoryDishIds.has(r.id)) return false;
+    if (state.boutiqueFilter === "open" && !openStatus(r).open) return false;
+    if (state.boutiqueFilter === "delivery" && !r.delivery_enabled) return false;
+    if (state.boutiqueFilter === "featured" && r.plan !== "premium") return false;
+    if (state.mode === "livraison" && !r.delivery_enabled) return false;
+    if (!state.query) return true;
+    const ownDishes = state.dishes.filter((d) => d.restaurant_id === r.id)
+      .map((d) => `${d.name} ${d.category || ""}`).join(" ");
+    return matchesQuery(`${r.name} ${r.quartier || ""} ${r.city} ${r.description || ""} ${ownDishes}`);
+  });
+  /* Tri Pertinence : à la une, ouverts, note réelle, puis ordre d'arrivée. */
+  rests = rests.slice().sort((a, b) => {
+    const score = (r) => {
+      const rating = ratingOf(r.id);
+      return (r.plan === "premium" ? 40 : r.plan === "choice" ? 15 : 0) +
+        (openStatus(r).open ? 25 : 0) +
+        (rating ? Number(rating.avg) * 4 + Math.min(rating.count, 20) : 0);
+    };
+    return score(b) - score(a);
+  });
+  const filters = [
+    ["all", fr ? "Tous" : "All"],
+    ["open", fr ? "Ouverts" : "Open"],
+    ["delivery", t("delivery")],
+    ["featured", fr ? "À la une" : "Featured"]
+  ].map(([key, label]) =>
+    `<button class="sort-chip ${state.boutiqueFilter === key ? "active" : ""}" data-boutique-filter="${key}">${label}</button>`).join("");
+  const searching = Boolean(state.query || state.city || state.quartier ||
+    state.boutiqueCategory !== "Tous" || state.boutiqueFilter !== "all" || state.mode === "livraison");
+  const list = rests.length
+    ? `<div class="boutique-list">${rests.map(boutiqueRestaurantCardHTML).join("")}</div>`
+    : `<div class="boutique-empty reveal">${homeEmptyHTML("🍽️",
+        searching ? (fr ? "Aucun restaurant trouvé." : "No restaurant found.") : t("emptyRestaurants"),
+        searching ? (fr ? "Essaie un autre mot, une autre catégorie ou enlève les filtres."
+                        : "Try another word or category, or clear the filters.")
+                  : t("emptyRestaurantsSub"),
+        restaurantCtaButton())}</div>`;
+  const categoryDishes = state.boutiqueCategory === "Tous" ? [] : state.dishes.filter((d) => {
+    const r = restaurantById(d.restaurant_id);
+    return r && locationMatches(r) && dishMatchesHomeCategory(d, state.boutiqueCategory) &&
+      matchesQuery(`${d.name} ${d.description || ""} ${r.name} ${d.category || ""}`);
+  });
+  box.innerHTML = `
+    ${banner}
+    <section class="boutique-section reveal">
+      <div class="section-head compact-head"><h2>${fr ? "Catégories" : "Categories"}</h2></div>
+      <nav class="boutique-cat-grid" aria-label="${fr ? "Catégories" : "Categories"}">${categories}</nav>
+    </section>
+    ${state.boutiqueCategory !== "Tous" ? `<section class="boutique-section reveal" id="boutiqueCategoryDishes">
+      <div class="section-head compact-head"><h2>${boutiqueCategoryLabel(state.boutiqueCategory)}</h2>
+      <span class="muted small">${categoryDishes.length} ${fr ? (categoryDishes.length > 1 ? "plats" : "plat") : "dishes"}</span></div>
+      ${categoryDishes.length ? `<div class="dish-grid">${categoryDishes.map((d) => dishCardHTML(d)).join("")}</div>`
+        : homeEmptyHTML("🥘", fr ? "Aucun plat dans cette catégorie pour le moment." : "No dish in this category yet.",
+            fr ? "Les restaurants publieront leurs plats ici, avec leurs vrais prix."
+               : "Restaurants will publish their dishes here, with their real prices.",
+            restaurantCtaButton())}
+    </section>` : ""}
+    <section class="boutique-section reveal" id="boutiqueRestaurants">
+      <div class="section-head compact-head"><h2>${fr ? "Tous les restaurants" : "All restaurants"}</h2>
+      <span class="muted small">${fr ? "Tri : Pertinence" : "Sort: Relevance"}</span></div>
+      <div class="boutique-filters">${filters}</div>
+      ${list}
+    </section>`;
+  setupReveal("#view-boutique");
+}
+function setupReveal(scope) {
+  const items = $$((scope || "#view-home") + " .reveal, " + (scope || "#view-home") + " .reveal-card");
+  if (!("IntersectionObserver" in window) ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    items.forEach((el) => el.classList.add("in"));
+    return;
+  }
+  if (!revealObserver) {
+    revealObserver = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("in");
+          revealObserver.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.08, rootMargin: "0px 0px -24px 0px" });
+  }
+  items.forEach((el) => { if (!el.classList.contains("in")) revealObserver.observe(el); });
+}
+
+/* ---------- Boutique d'un restaurant ---------- */
 function openShop(id) {
   const r = restaurantById(id);
   if (!r) { toast(t("shopNotFound")); return; }
@@ -2062,14 +2206,15 @@ function openReview(restaurantId) {
 }
 
 /* ---------- Navigation et langue ---------- */
-const VIEWS = ["home", "shop", "cart", "orders", "scan", "account", "restaurant", "admin"];
+const VIEWS = ["home", "boutique", "shop", "cart", "orders", "scan", "account", "restaurant", "admin"];
 function showView(name) {
   VIEWS.forEach((v) => { $("#view-" + v).hidden = v !== name; });
   $$("#bottomNav .nav-btn").forEach((b) =>
     b.classList.toggle("active", b.dataset.nav === name ||
       (name === "restaurant" && b.dataset.nav === "account") ||
-      (name === "shop" && b.dataset.nav === "home")));
+      (name === "shop" && b.dataset.nav === "boutique")));
   if (name !== "scan") stopScan();
+  if (name === "boutique") renderBoutique();
   if (name === "cart") renderCart();
   if (name === "orders") renderOrders();
   if (name === "account") renderAccount();
@@ -2087,6 +2232,7 @@ function applyLang() {
   banner.textContent = t("configBanner");
   homeStaticSignature = "";
   renderHome();
+  if (!$("#view-boutique").hidden) renderBoutique();
   if (!$("#view-restaurant").hidden) renderRestaurant();
   if (!$("#view-account").hidden) renderAccount();
   if (!$("#view-cart").hidden) renderCart();
@@ -2175,7 +2321,9 @@ function init() {
     state.onlyPromo = true; state.homeTab = "flash"; renderHome(); scrollHomeTo("flash");
   };
   $("#searchGo").onclick = () => {
-    $("#searchInput").blur(); showView("home"); scrollHomeTo("recommendations");
+    $("#searchInput").blur();
+    if (!$("#view-boutique").hidden) { renderBoutique(); return; }
+    showView("home"); scrollHomeTo("recommendations");
   };
   $("#positionBtn").onclick = () => {
     if (!navigator.geolocation) {
@@ -2220,7 +2368,8 @@ function init() {
   search.addEventListener("input", () => {
     state.query = search.value;
     $("#clearSearch").hidden = !search.value;
-    if ($("#view-home").hidden) showView("home"); else renderHome();
+    if (!$("#view-boutique").hidden) { renderHome(); renderBoutique(); }
+    else if ($("#view-home").hidden) showView("home"); else renderHome();
     renderSuggestions();
   });
   search.addEventListener("focus", () => {
@@ -2232,19 +2381,21 @@ function init() {
   });
   search.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); search.blur(); }
-    if (e.key === "Escape") { search.value = ""; state.query = ""; $("#searchSuggest").hidden = true; renderHome(); }
+    if (e.key === "Escape") { search.value = ""; state.query = ""; $("#searchSuggest").hidden = true; renderHome(); if (!$("#view-boutique").hidden) renderBoutique(); }
   });
   $("#clearSearch").onclick = () => {
     search.value = ""; state.query = ""; $("#clearSearch").hidden = true;
     updateSearchPlaceholder(false); renderHome();
+    if (!$("#view-boutique").hidden) renderBoutique();
   };
-  $("#citySelect").onchange = (e) => { state.city = e.target.value; state.quartier = ""; renderHome(); };
-  $("#quartierSelect").onchange = (e) => { state.quartier = e.target.value; renderHome(); };
+  $("#citySelect").onchange = (e) => { state.city = e.target.value; state.quartier = ""; renderHome(); if (!$("#view-boutique").hidden) renderBoutique(); };
+  $("#quartierSelect").onchange = (e) => { state.quartier = e.target.value; renderHome(); if (!$("#view-boutique").hidden) renderBoutique(); };
   const setMode = (mode) => {
     state.mode = mode;
     $("#modePickup").classList.toggle("active", mode === "retrait");
     $("#modeDelivery").classList.toggle("active", mode === "livraison");
     renderHome();
+    if (!$("#view-boutique").hidden) renderBoutique();
     if (!$("#view-cart").hidden) renderCart();
   };
   $("#modePickup").onclick = () => setMode("retrait");
@@ -2281,6 +2432,28 @@ function init() {
     }
     const homeLang = e.target.closest("[data-home-lang]");
     if (homeLang) { toggleLang(); updateRotatingText(true); updateSearchPlaceholder(true); return; }
+    const boutiqueCat = e.target.closest("[data-boutique-cat]");
+    if (boutiqueCat) {
+      state.boutiqueCategory = boutiqueCat.dataset.boutiqueCat;
+      renderBoutique();
+      const target = $("#boutiqueCategoryDishes") || $("#boutiqueRestaurants");
+      if (target) target.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+      return;
+    }
+    const boutiqueFilter = e.target.closest("[data-boutique-filter]");
+    if (boutiqueFilter) { state.boutiqueFilter = boutiqueFilter.dataset.boutiqueFilter; renderBoutique(); return; }
+    const myDishes = e.target.closest('[data-action="my-dishes"]');
+    if (myDishes) {
+      showView("restaurant");
+      setTimeout(() => {
+        const section = document.querySelector('[data-acc="plats"]');
+        if (section) {
+          $$("#restaurantContent .acc").forEach((a) => a.classList.toggle("open", a === section));
+          section.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }, 60);
+      return;
+    }
     const cat = e.target.closest("[data-cat]");
     if (cat) { state.category = cat.dataset.cat; renderHome(); scrollHomeTo("recommendations"); }
     const sortChip = e.target.closest("[data-sort]");
@@ -2358,6 +2531,7 @@ function init() {
     if (rId) openShop(rId);
     if (sb) sb.auth.onAuthStateChange(async () => {
       await refreshSession(); renderHome();
+      if (!$("#view-boutique").hidden) renderBoutique();
       if (!$("#view-account").hidden) renderAccount();
     });
   });
