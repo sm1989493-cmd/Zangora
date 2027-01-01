@@ -2200,6 +2200,13 @@ async function refreshSession() {
       .select("*").eq("owner_id", state.user.id).limit(1);
     if (rests && rests.length) {
       state.myRestaurant = rests[0];
+      /* Après confirmation d'un changement d'email, l'adresse du
+         restaurant suit automatiquement la nouvelle adresse du compte. */
+      if (state.user.email && state.myRestaurant.owner_email !== state.user.email) {
+        const { error: syncError } = await sb.from("restaurants")
+          .update({ owner_email: state.user.email }).eq("id", state.myRestaurant.id);
+        if (!syncError) state.myRestaurant.owner_email = state.user.email;
+      }
       const { data: dishes } = await sb.from("dishes")
         .select("*").eq("restaurant_id", state.myRestaurant.id)
         .order("created_at", { ascending: false });
@@ -2494,6 +2501,192 @@ function openOrdersFiltered(filter) {
   showView("orders");
 }
 
+
+/* ---------- Email du compte : visible et modifiable ---------- */
+function accountEmail() {
+  return state.user && state.user.email ? state.user.email : "";
+}
+function authProviders() {
+  const user = state.user || {};
+  const fromMeta = (user.app_metadata && (user.app_metadata.providers ||
+    (user.app_metadata.provider ? [user.app_metadata.provider] : []))) || [];
+  const fromIdentities = (user.identities || []).map((i) => i && i.provider).filter(Boolean);
+  return [...new Set([...fromMeta, ...fromIdentities].map((x) => String(x).toLowerCase()))];
+}
+function isGoogleAccount() { return authProviders().includes("google"); }
+function hasPasswordAccount() { return authProviders().includes("email"); }
+function accountEmailLineHTML(fr) {
+  if (state.user) {
+    return `<button type="button" class="acc-email-line" data-change-email
+      aria-label="${fr ? "Email du compte, appuyer pour le changer" : "Account email, tap to change it"}">
+      <span aria-hidden="true">✉️</span><span class="acc-email-text">${esc(accountEmail() || (fr ? "Email non renseigné" : "No email on file"))}</span>
+      <span class="acc-email-change">${fr ? "Changer" : "Change"}</span></button>`;
+  }
+  return `<button type="button" class="acc-email-line" data-email-login>
+    <span aria-hidden="true">✉️</span><span class="acc-email-text">${fr
+      ? "Connecte-toi pour voir l'email de ton compte"
+      : "Log in to see your account email"}</span>
+    <span class="acc-email-change">${fr ? "Se connecter" : "Log in"}</span></button>`;
+}
+function friendlyEmailError(error, fr) {
+  const raw = String((error && (error.message || error.code)) || "").toLowerCase();
+  if (/already|exists|registered|in use|taken|duplicate/.test(raw)) {
+    return fr ? "Cet email est déjà utilisé par un autre compte. Essaie une autre adresse."
+              : "This email is already used by another account. Try another address.";
+  }
+  if (/invalid|format|valid email/.test(raw)) {
+    return fr ? "Cette adresse email n'est pas valide. Vérifie-la doucement, par exemple nom@exemple.com."
+              : "This email address is not valid. Check it carefully, for example name@example.com.";
+  }
+  if (/session|jwt|token|not authenticated|unauthorized|auth session missing|refresh/.test(raw)) {
+    return fr ? "Ta session a expiré. Déconnecte-toi, reconnecte-toi, puis réessaie de changer l'email."
+              : "Your session has expired. Log out, log back in, then try changing your email again.";
+  }
+  if (/password|credentials|login/.test(raw)) {
+    return fr ? "Le mot de passe actuel n'est pas correct. Réessaie doucement."
+              : "The current password is not correct. Try again carefully.";
+  }
+  if (/rate|too many|limit/.test(raw)) {
+    return fr ? "Trop de demandes en peu de temps. Attends quelques minutes, puis réessaie."
+              : "Too many requests in a short time. Wait a few minutes, then try again.";
+  }
+  if (/same|different/.test(raw)) {
+    return fr ? "C'est déjà l'email de ton compte. Écris une nouvelle adresse différente."
+              : "That is already your account email. Enter a different new address.";
+  }
+  return fr ? "Le changement d'email n'a pas pu se faire. Vérifie ta connexion et réessaie."
+            : "The email change could not be completed. Check your connection and try again.";
+}
+function openChangeEmailSheet() {
+  const fr = state.lang !== "en";
+  const L = (a, b) => fr ? a : b;
+  if (!sb) { toast(t("configSoon")); return; }
+  if (!state.user) {
+    $("#legalModal").hidden = true;
+    openAuth("login");
+    toast(L("Connecte-toi d'abord pour voir et changer l'email de ton compte.",
+            "Log in first to see and change your account email."));
+    return;
+  }
+  const current = accountEmail();
+  const google = isGoogleAccount();
+  const passwordAccount = hasPasswordAccount();
+  $("#legalModal").hidden = true;
+  $("#formSheet").innerHTML = `
+    <button class="sheet-close" data-close aria-label="×">×</button>
+    <h2>✉️ ${L("Changer mon email", "Change my email")}</h2>
+    <div class="email-current-card">
+      <span>${L("Email actuel de ton compte", "Current account email")}</span>
+      <strong>${esc(current || L("Email non renseigné", "No email on file"))}</strong>
+      ${google ? `<small>${L("Cet email vient de ton compte Google.",
+                              "This email comes from your Google account.")}</small>` : ""}
+    </div>
+    <p class="muted">${google
+      ? L("Ton email vient de Google. Si tu demandes une nouvelle adresse ici, un email de confirmation partira à la nouvelle adresse. L'adresse actuelle reste valable jusqu'à la confirmation. Zangora ne peut pas changer l'adresse dans ton compte Google lui-même.",
+          "Your email comes from Google. If you request a new address here, a confirmation email will be sent to the new address. The current address stays valid until confirmation. Zangora cannot change the address inside your Google account itself.")
+      : L("Écris ta nouvelle adresse. Un email de confirmation partira à la nouvelle adresse, et l'ancien email reste valable jusqu'à la confirmation.",
+          "Enter your new address. A confirmation email will be sent to the new address, and the old email stays valid until confirmation.")}</p>
+    <form id="changeEmailForm" novalidate>
+      <label>${L("Nouvel email", "New email")} *
+        <input name="new_email" type="email" required autocomplete="email"
+          inputmode="email" autocapitalize="none" spellcheck="false"
+          placeholder="nom@exemple.com"></label>
+      <label>${L("Confirme le nouvel email", "Confirm the new email")} *
+        <input name="confirm_email" type="email" required autocomplete="email"
+          inputmode="email" autocapitalize="none" spellcheck="false"
+          placeholder="nom@exemple.com"></label>
+      ${passwordAccount ? `<label>${L("Mot de passe actuel", "Current password")} *
+        <input name="current_password" type="password" required
+          autocomplete="current-password"
+          placeholder="${L("Ton mot de passe Zangora actuel", "Your current Zangora password")}"></label>
+        <p class="muted small">${L("On te le demande seulement pour vérifier que c'est bien toi. Il n'est jamais affiché ni gardé par Zangora.",
+                                   "We ask for it only to check it is really you. It is never shown or kept by Zangora.")}</p>` : ""}
+      <p class="form-error" id="changeEmailError" hidden></p>
+      <button class="btn primary full" type="submit">${L("Envoyer l'email de confirmation",
+                                                          "Send the confirmation email")}</button>
+      <button class="btn full" type="button" data-close>${L("Annuler", "Cancel")}</button>
+    </form>`;
+  $("#formModal").hidden = false;
+  const form = $("#changeEmailForm");
+  const errorBox = $("#changeEmailError");
+  const showError = (message) => {
+    errorBox.textContent = message;
+    errorBox.hidden = false;
+    errorBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    errorBox.hidden = true;
+    const f = new FormData(form);
+    const newEmail = String(f.get("new_email") || "").trim().toLowerCase();
+    const confirmEmail = String(f.get("confirm_email") || "").trim().toLowerCase();
+    const password = String(f.get("current_password") || "");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(newEmail)) {
+      showError(L("Cette adresse email n'est pas valide. Vérifie-la doucement, par exemple nom@exemple.com.",
+                  "This email address is not valid. Check it carefully, for example name@example.com."));
+      return;
+    }
+    if (newEmail !== confirmEmail) {
+      showError(L("Les deux nouvelles adresses ne sont pas les mêmes. Vérifie-les doucement.",
+                  "The two new addresses are not the same. Check them carefully."));
+      return;
+    }
+    if (current && newEmail === current.toLowerCase()) {
+      showError(L("C'est déjà l'email de ton compte. Écris une nouvelle adresse différente.",
+                  "That is already your account email. Enter a different new address."));
+      return;
+    }
+    if (passwordAccount && !password) {
+      showError(L("Écris ton mot de passe actuel pour continuer.",
+                  "Enter your current password to continue."));
+      return;
+    }
+    const btn = form.querySelector("button[type=submit]");
+    btn.disabled = true;
+    btn.textContent = L("Envoi en cours…", "Sending…");
+    try {
+      if (passwordAccount) {
+        const { error: passwordError } = await sb.auth.signInWithPassword({
+          email: current, password
+        });
+        if (passwordError) throw passwordError;
+      }
+      const { data, error } = await sb.auth.updateUser(
+        { email: newEmail },
+        { emailRedirectTo: window.location.origin + window.location.pathname }
+      );
+      if (error) throw error;
+      if (data && data.user) state.user = data.user;
+      $("#formSheet").innerHTML = `
+        <button class="sheet-close" data-close aria-label="×">×</button>
+        <div class="email-success">
+          <div class="email-success-icon" aria-hidden="true">📩</div>
+          <h2>${L("Vérifie ta nouvelle adresse", "Check your new address")}</h2>
+          <p>${L("Un email de confirmation partira à :", "A confirmation email will be sent to:")}</p>
+          <p class="email-success-address">${esc(newEmail)}</p>
+          <p class="muted">${L("Ouvre cet email et appuie sur le lien de confirmation. Ton ancien email reste valable jusqu'à la confirmation. Pense aussi à regarder dans les courriers indésirables.",
+                                "Open that email and tap the confirmation link. Your old email stays valid until confirmation. Also check your spam folder.")}</p>
+          <button class="btn primary full" type="button" data-close>OK</button>
+        </div>`;
+      toast(L("Email de confirmation envoyé", "Confirmation email sent"));
+      await refreshSession();
+      if (!$("#view-account").hidden) renderAccount();
+      if (!$("#view-restaurant").hidden && state.myRestaurant) {
+        renderRestaurant();
+        openAccSection("parametres");
+      }
+    } catch (error) {
+      btn.disabled = false;
+      btn.textContent = L("Envoyer l'email de confirmation", "Send the confirmation email");
+      showError(friendlyEmailError(error, fr));
+    }
+  };
+  setTimeout(() => {
+    const input = form.querySelector("input[name=new_email]");
+    if (input) input.focus();
+  }, 80);
+}
+
 function renderAccount() {
   const fr = state.lang !== "en";
   const fullName = state.user && state.user.user_metadata &&
@@ -2503,7 +2696,7 @@ function renderAccount() {
     { name: fullName || (state.user ? state.user.email : "B") };
   const sub = state.myRestaurant
     ? `${state.myRestaurant.name} · ${state.myRestaurant.city}`
-    : state.user ? (state.user.email || "")
+    : state.user ? (fr ? "Ton compte Zangora" : "Your Zangora account")
     : fr ? "Commande sans compte, ou crée ton restaurant."
          : "Order with no account, or create your restaurant.";
   const publishedCount = state.myRestaurant
@@ -2560,6 +2753,7 @@ function renderAccount() {
       <div class="acc-profile-copy">
         <h2>${esc(displayName)}</h2>
         <p>${esc(sub)}</p>
+        ${accountEmailLineHTML(fr)}
         ${state.myRestaurant ? `<span class="plan-badge">${(PLANS[state.myRestaurant.plan] || PLANS.essentiel).name}</span> ${openBadge(state.myRestaurant)}` : ""}
       </div>
       <div class="acc-profile-actions">
@@ -2760,6 +2954,23 @@ function openInfoSheet(kind) {
       <p class="muted small" style="margin-top:10px">${L("Support bientôt disponible.", "Support coming soon.")}</p>`;
   } else if (kind === "settings") {
     body = `<h2>⚙️ ${t("settings")}</h2>
+      <h3 class="settings-section-title">${L("Mon compte", "My account")}</h3>
+      <div class="menu-list settings-account-list">
+        <button class="menu-row" ${state.user ? "data-change-email" : "data-email-login"}>
+          <span class="m-icon">✉️</span>
+          <span class="m-label">Email<small class="settings-email-value">${state.user
+            ? esc(accountEmail() || L("Email non renseigné", "No email on file"))
+            : L("Connecte-toi pour voir l'email de ton compte", "Log in to see your account email")}</small></span>
+          <span class="m-arrow">›</span></button>
+        ${state.user ? `<button class="menu-row" data-change-email>
+          <span class="m-icon">↔️</span>
+          <span class="m-label">${L("Changer mon email", "Change my email")}
+          <small>${isGoogleAccount()
+            ? L("Ton email vient de Google · confirmation par email", "Your email comes from Google · confirmation by email")
+            : L("Confirmation envoyée à la nouvelle adresse", "Confirmation sent to the new address")}</small></span>
+          <span class="m-arrow">›</span></button>` : ""}
+      </div>
+      <h3 class="settings-section-title">${L("Application", "App")}</h3>
       <div class="menu-list" style="margin-top:0">
         <button class="menu-row" id="settingsLang"><span class="m-icon">🌐</span>
           <span class="m-label">${t("language")}<small>${state.lang === "fr" ? "Français · English" : "English · Français"}</small></span>
@@ -2773,9 +2984,8 @@ function openInfoSheet(kind) {
           <span class="m-arrow">›</span></button>
       </div>
       ${state.user
-        ? `<p class="muted" style="margin-top:12px">${L("Connecté avec", "Signed in as")} ${esc(state.user.email || "")}</p>
-           <button class="btn danger full" id="settingsLogout">${t("logout")}</button>`
-        : `<button class="btn primary full" id="settingsLogin">${t("login")} / ${t("signup")}</button>`}`;
+        ? `<button class="btn danger full" id="settingsLogout" style="margin-top:14px">${t("logout")}</button>`
+        : `<button class="btn primary full" id="settingsLogin" style="margin-top:14px">${t("login")} / ${t("signup")}</button>`}`;
   } else if (kind === "notifications") {
     body = `<h2>🔔 Notifications</h2>` + (state.myRestaurant
       ? `<p>${L("Les nouvelles commandes de ton restaurant sonnent tant que Zangora est ouvert, et s'affichent dans « Commandes du jour ».",
@@ -2879,13 +3089,17 @@ const ASSISTANT_QUESTIONS = {
        "C'est gratuit jusqu'à quand ?", "Comment scanner le QR code ?",
        "Livraison ou retrait ?", "Les coupons, ça marche ?",
        "Quels quartiers à Ouagadougou ?",
-       "Comment ajouter une vidéo à mon plat ?"],
+       "Comment ajouter une vidéo à mon plat ?",
+       "Comment publier mes plats avec Muse ?",
+       "Comment voir ou changer mon email ?"],
   en: ["Which dishes are on offer?", "Which restaurants are open?",
        "How do I order?", "How do I create my restaurant?",
        "Free until when?", "How do I scan the QR code?",
        "Delivery or pickup?", "Do coupons work?",
        "Which neighbourhoods in Ouagadougou?",
-       "How do I add a video to my dish?"]
+       "How do I add a video to my dish?",
+       "How do I publish my dishes with Muse?",
+       "How do I see or change my email?"]
 };
 function assistantDishLine(d) {
   const r = restaurantById(d.restaurant_id);
@@ -2938,16 +3152,29 @@ async function askAssistant(question) {
                      `For restaurants, the Essentiel plan is free until March 31, 2027: digital menu, QR code and 20 dishes. After that: Essentiel 2,000, Choice 4,000 and Premium 7,000 FCFA/month. Small budget, small access; big budget, big access. For customers, ordering needs no account and you pay the restaurant directly.`),
              buttons: [createBtn] };
   }
+  if (has("muse") || (has("envoyer", "send") && has("plat", "plats", "produit", "produits", "dish", "dishes", "photo"))) {
+    return { text: L("Tu peux envoyer tes plats à Muse avec photo, nom et prix, et il t'aide à les publier un par un. Prépare pour chaque plat : une belle photo ou une vidéo courte de 30 secondes maximum, le nom du plat, le prix en FCFA, et si tu veux une petite description. Dans Zangora, l'ajout rapide se fait dans Compte → Mon restaurant → « Mes plats publiés » → « Ajouter un plat », puis « Publier mon plat ».",
+                     "You can send your dishes to Muse with a photo, name and price, and it will help you publish them one by one. For each dish, prepare: a nice photo or a short video of 30 seconds maximum, the dish name, the price in FCFA, and a short description if you want. In Zangora, quick add is in Account → My restaurant → “My published dishes” → “Add a dish”, then “Publish my dish”."),
+             buttons: [btn(t("account"), "account"), createBtn] };
+  }
+  if (has("email", "e mail", "adresse mail", "courriel")) {
+    return { text: state.user
+        ? L(`L'email de ton compte est ${accountEmail() || "non renseigné"}. Tu le vois dans Compte, sous ton nom, et dans Paramètres → « Mon compte » → Email. Pour le changer, appuie sur « Changer mon email » : un email de confirmation partira à la nouvelle adresse, et l'ancien email reste valable jusqu'à la confirmation.`,
+            `Your account email is ${accountEmail() || "not on file"}. You can see it in Account, under your name, and in Settings → “My account” → Email. To change it, tap “Change my email”: a confirmation email will be sent to the new address, and the old email stays valid until confirmation.`)
+        : L("Connecte-toi d'abord : ensuite, l'email de ton compte s'affiche dans Compte, sous ton nom, et dans Paramètres → « Mon compte » → Email. Tu pourras aussi le changer avec « Changer mon email », avec une confirmation envoyée à la nouvelle adresse.",
+            "Log in first: then your account email appears in Account, under your name, and in Settings → “My account” → Email. You can also change it with “Change my email”, with a confirmation sent to the new address."),
+             buttons: [btn(t("account"), "account")] };
+  }
   if (has("video", "film", "filmer")) {
-    return { text: L("Oui, un plat peut avoir une courte vidéo. Dans ton compte restaurant, « Mes plats publiés » → « Ajouter un plat » ou « Modifier » : mets d'abord la photo du plat, elle est obligatoire comme couverture, puis appuie sur « Ajouter une vidéo courte ». La vidéo doit durer 30 secondes maximum et peser 8 Mo maximum, sinon elle est refusée, pour protéger l'espace. Filme un petit moment du plat, par exemple quand il fume. Les clients verront un badge ▶ Vidéo sur le plat et pourront la regarder dans la fiche du plat. Pendant la période gratuite, tous les restaurants peuvent essayer.",
-                     "Yes, a dish can have a short video. In your restaurant account, “My published dishes” → “Add a dish” or “Edit”: first add the dish photo, it is required as the cover, then tap “Add a short video”. The video must be 30 seconds maximum and 8 MB maximum, otherwise it is refused, to protect storage. Film a short moment of the dish, for example while it is steaming. Customers will see a ▶ Video badge on the dish and can watch it in the dish page. During the free period, every restaurant can try it."),
+    return { text: L("Oui, un plat peut avoir une courte vidéo. Dans ton compte restaurant, « Mes plats publiés » → « Ajouter un plat » ou « Modifier » : mets une photo du plat ou directement une vidéo courte avec « Ajouter une vidéo courte » : si tu mets seulement la vidéo, Zangora prend une image de la vidéo comme couverture. La vidéo doit durer 30 secondes maximum et peser 8 Mo maximum, sinon elle est refusée, pour protéger l'espace. Filme un petit moment du plat, par exemple quand il fume. Les clients verront un badge ▶ Vidéo sur le plat et pourront la regarder dans la fiche du plat. Pendant la période gratuite, tous les restaurants peuvent essayer.",
+                     "Yes, a dish can have a short video. In your restaurant account, “My published dishes” → “Add a dish” or “Edit”: add a dish photo or directly a short video with “Add a short video”: if you add only the video, Zangora takes a frame from it as the cover. The video must be 30 seconds maximum and 8 MB maximum, otherwise it is refused, to protect storage. Film a short moment of the dish, for example while it is steaming. Customers will see a ▶ Video badge on the dish and can watch it in the dish page. During the free period, every restaurant can try it."),
              buttons: [createBtn] };
   }
   if (has("creer mon restaurant", "creer un restaurant", "create my restaurant", "create a restaurant",
           "inscription restaurant", "devenir restaurant", "ouvrir mon restaurant", "je suis un restaurant",
           "publier mes plats", "publish my dishes", "ajouter un plat", "add a dish")) {
-    return { text: L(`C'est simple et gratuit jusqu'au ${FREE_UNTIL} : Compte → « Je suis un restaurant », connecte-toi avec Google ou ton email, remplis les informations de ton restaurant, publie tes plats avec photos et prix dans « Mes plats publiés », puis affiche ton QR code. Les clients scannent, voient ton menu et commandent sans application.`,
-                     `It is simple and free until March 31, 2027: Account → “I run a restaurant”, sign in with Google or your email, fill in your restaurant details, publish your dishes with photos and prices in “My published dishes”, then display your QR code. Customers scan, see your menu and order with no app.`),
+    return { text: L(`C'est simple et gratuit jusqu'au ${FREE_UNTIL} : Compte → « Je suis un restaurant », connecte-toi avec Google ou ton email, remplis les informations de ton restaurant, publie tes plats avec photos et prix dans « Mes plats publiés », puis affiche ton QR code. Tu peux envoyer tes plats à Muse avec photo, nom et prix, et il t'aide à les publier un par un. Les clients scannent, voient ton menu et commandent sans application.`,
+                     `It is simple and free until March 31, 2027: Account → “I run a restaurant”, sign in with Google or your email, fill in your restaurant details, publish your dishes with photos and prices in “My published dishes”, then display your QR code. You can send your dishes to Muse with a photo, name and price, and it will help you publish them one by one. Customers scan, see your menu and order with no app.`),
              buttons: [createBtn] };
   }
   if (has("scanner", "scan", "qr code", "qr")) {
@@ -3345,7 +3572,15 @@ async function renderRestaurant() {
 
     ${accSection("plats", fr ? "Mes plats publiés" : "My published dishes",
       fr ? "Entrer voir tes plats comme le client les voit" : "See your dishes as customers see them", `
-      <button class="btn primary full" id="addDishBtn">+ ${fr ? "Ajouter un plat" : "Add a dish"}</button>
+      <button class="btn primary full add-dish-big" id="addDishBtn">
+        <span class="add-dish-plus" aria-hidden="true">+</span>
+        <span><strong>${fr ? "Ajouter un plat" : "Add a dish"}</strong>
+        <small>${fr ? "Photo ou vidéo courte, nom, prix — publier en une fois"
+                    : "Photo or short video, name, price — publish in one go"}</small></span>
+      </button>
+      <p class="muted small add-dish-muse-note">${fr
+        ? "Tu peux envoyer tes plats à Muse avec photo, nom et prix, et il t'aide à les publier un par un."
+        : "You can send your dishes to Muse with a photo, name and price, and it will help you publish them one by one."}</p>
       ${dishes.length ? dishes.map((d) => `<div class="cart-line">
           ${d.photo_url ? `<img src="${esc(d.photo_url)}" alt="" style="width:52px;height:52px;border-radius:12px;object-fit:cover">`
                         : `<span style="font-size:32px">🍛</span>`}
@@ -3451,8 +3686,12 @@ async function renderRestaurant() {
         <button class="btn small-btn" id="restLang">${state.lang === "fr" ? "Français → English" : "English → Français"}</button></div>
       <div class="kv"><span>🔔 ${fr ? "Son des nouvelles commandes" : "New order sound"}</span>
         <span class="switch"><input type="checkbox" id="soundToggle2" ${state.soundOn ? "checked" : ""}><i></i></span></div>
-      <div class="kv"><span>${fr ? "Compte connecté" : "Signed in as"}</span>
-        <span class="muted small">${esc(state.user ? state.user.email || "" : "")}</span></div>
+      <div class="kv email-kv"><span>✉️ Email</span>
+        <strong class="email-kv-value">${esc(accountEmail() || (fr ? "Email non renseigné" : "No email on file"))}</strong></div>
+      <p class="muted small">${isGoogleAccount()
+        ? (fr ? "Cet email vient de ton compte Google." : "This email comes from your Google account.")
+        : (fr ? "C'est l'email de ton compte Zangora." : "This is your Zangora account email.")}</p>
+      <button class="btn full" type="button" data-change-email>✉️ ${fr ? "Changer mon email" : "Change my email"}</button>
       <button class="btn danger full" id="restLogout" style="margin-top:10px">${t("logout")}</button>`)}
 
     ${accSection("aide", fr ? "Aide et informations" : "Help and information",
@@ -3648,13 +3887,18 @@ function openDishForm(dish, fr) {
   $("#formSheet").innerHTML = `
     <button class="sheet-close" data-close aria-label="×">×</button>
     <h2>${dish ? (fr ? "Modifier le plat" : "Edit dish") : (fr ? "Ajouter un plat" : "Add a dish")}</h2>
-    <form id="dishForm">
-      <label>${fr ? "Photo du plat *" : "Dish photo *"}
+    <p class="muted small dish-quick-intro">${dish
+      ? (fr ? "Change ce que tu veux, puis enregistre." : "Change what you want, then save.")
+      : (fr ? "Ajout rapide : photo ou vidéo courte, nom, prix, puis publie en une fois."
+            : "Quick add: photo or short video, name, price, then publish in one go.")}</p>
+    <form id="dishForm" novalidate>
+      <label>${fr ? "Photo du plat" : "Dish photo"}
         <input type="file" name="photo" accept="image/*"></label>
       <p class="muted small" style="margin:-4px 0 8px">${fr
-        ? "La photo est obligatoire : c'est la couverture du plat, et de sa vidéo."
-        : "The photo is required: it is the cover of the dish, and of its video."}</p>
-      ${dish && dish.photo_url ? `<img src="${esc(dish.photo_url)}" alt="" style="width:100%;border-radius:14px;aspect-ratio:16/9;object-fit:cover">` : ""}
+        ? "Mets une belle photo, ou une vidéo courte juste en dessous : Zangora prendra une image de la vidéo comme couverture."
+        : "Add a nice photo, or a short video just below: Zangora will take a frame from the video as the cover."}</p>
+      <div id="photoPreview">${dish && dish.photo_url
+        ? `<img class="dish-photo-preview" src="${esc(dish.photo_url)}" alt="">` : ""}</div>
       <div class="dish-video-field">
         <button type="button" class="btn full" id="videoPickBtn">▶ ${fr
           ? "Ajouter une vidéo courte (30 secondes maximum)"
@@ -3662,8 +3906,8 @@ function openDishForm(dish, fr) {
         <input type="file" id="videoInput" hidden
           accept="video/mp4,video/webm,video/quicktime,video/*,.mov,.m4v,.3gp">
         <p class="muted small">${fr
-          ? "Optionnel. 30 secondes et 8 Mo maximum, pour protéger l'espace. Filme un petit moment du plat, par exemple quand il fume."
-          : "Optional. 30 seconds and 8 MB maximum, to protect storage. Film a short moment of the dish, for example while it is steaming."}</p>
+          ? "Optionnel si tu as déjà une photo. 30 secondes et 8 Mo maximum, pour protéger l'espace. Filme un petit moment du plat, par exemple quand il fume."
+          : "Optional if you already have a photo. 30 seconds and 8 MB maximum, to protect storage. Film a short moment of the dish, for example while it is steaming."}</p>
         <div id="videoPreview"></div>
         <div class="video-progress" id="videoProgress" hidden>
           <div class="video-progress-track"><i id="videoProgressBar"></i></div>
@@ -3671,16 +3915,30 @@ function openDishForm(dish, fr) {
         </div>
       </div>
       <label>${fr ? "Nom du plat" : "Dish name"} *
-        <input name="name" required value="${esc(dish ? dish.name : "")}"></label>
-      <label>${fr ? "Prix (FCFA)" : "Price (FCFA)"} *
-        <input name="price" type="number" min="0" step="50" required value="${dish ? dish.price : ""}"></label>
-      <label>${fr ? "Ancien prix barré (optionnel, ta propre promotion)" : "Old crossed price (optional, your own promotion)"}
-        <input name="old_price" type="number" min="0" step="50" value="${dish && dish.old_price ? dish.old_price : ""}"></label>
+        <input name="name" required maxlength="80" autocomplete="off"
+          placeholder="${fr ? "Ex. Poulet braisé" : "E.g. Grilled chicken"}"
+          value="${esc(dish ? dish.name : "")}"></label>
+      <div class="dish-price-grid">
+        <label>${fr ? "Prix (FCFA)" : "Price (FCFA)"} *
+          <input name="price" type="number" min="1" step="50" required inputmode="numeric"
+            placeholder="1500" value="${dish ? dish.price : ""}"></label>
+        <label>${fr ? "Prix barré (optionnel)" : "Crossed price (optional)"}
+          <input name="old_price" type="number" min="0" step="50" inputmode="numeric"
+            placeholder="2000" value="${dish && dish.old_price ? dish.old_price : ""}"></label>
+      </div>
+      <p class="muted small" style="margin:-4px 0 8px">${fr
+        ? "Le prix barré, c'est ta propre promotion : il doit être plus grand que le prix."
+        : "The crossed price is your own promotion: it must be higher than the price."}</p>
       <label>${fr ? "Catégorie" : "Category"}
         <select name="category">${CATEGORIES.slice(1).map((c) =>
           `<option ${dish && dish.category === c ? "selected" : ""}>${c}</option>`).join("")}</select></label>
-      <label>Description<textarea name="description" rows="3">${esc(dish ? dish.description || "" : "")}</textarea></label>
-      <button class="btn primary full" type="submit">${fr ? "Publier" : "Publish"}</button>
+      <label>${fr ? "Description courte (optionnel)" : "Short description (optional)"}
+        <textarea name="description" rows="2" maxlength="240"
+          placeholder="${fr ? "Ex. Servi avec attiéké et sauce piment" : "E.g. Served with attiéké and chilli sauce"}">${esc(dish ? dish.description || "" : "")}</textarea></label>
+      <p class="form-error" id="dishFormError" hidden></p>
+      <button class="btn primary full dish-publish-btn" type="submit">${dish
+        ? (fr ? "Enregistrer" : "Save")
+        : (fr ? "Publier mon plat" : "Publish my dish")}</button>
     </form>`;
   $("#formModal").hidden = false;
 
@@ -3734,6 +3992,14 @@ function openDishForm(dish, fr) {
     };
   };
   renderVideoPreview();
+  const photoInput = $('#dishForm input[name="photo"]');
+  if (photoInput) photoInput.onchange = () => {
+    const file = photoInput.files && photoInput.files[0];
+    const box = $("#photoPreview");
+    if (!file || !box) return;
+    const url = URL.createObjectURL(file);
+    box.innerHTML = `<img class="dish-photo-preview" src="${url}" alt="">`;
+  };
   $("#videoPickBtn").onclick = () => $("#videoInput").click();
   $("#videoInput").onchange = async (e) => {
     const file = e.target.files && e.target.files[0];
@@ -3754,18 +4020,41 @@ function openDishForm(dish, fr) {
   $("#dishForm").onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
+    const errorBox = $("#dishFormError");
+    const showDishError = (message) => {
+      if (errorBox) {
+        errorBox.textContent = message;
+        errorBox.hidden = false;
+        errorBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } else toast(message);
+    };
+    if (errorBox) errorBox.hidden = true;
+    const dishName = String(f.get("name") || "").trim();
     const price = Number(f.get("price"));
     const oldPrice = f.get("old_price") ? Number(f.get("old_price")) : null;
+    if (!dishName) {
+      showDishError(fr ? "Écris le nom du plat, par exemple « Poulet braisé »."
+                       : "Enter the dish name, for example “Grilled chicken”.");
+      return;
+    }
+    if (!price || price <= 0) {
+      showDishError(fr ? "Écris le prix du plat en FCFA, par exemple 1500."
+                       : "Enter the dish price in FCFA, for example 1500.");
+      return;
+    }
     if (oldPrice !== null && oldPrice <= price) {
-      toast(fr ? "L'ancien prix doit être plus grand que le prix." : "The old price must be higher than the price.");
+      showDishError(fr ? "Le prix barré doit être plus grand que le prix. Sinon, laisse-le vide."
+                       : "The crossed price must be higher than the price. Otherwise, leave it empty.");
       return;
     }
     let photoUrl = dish ? dish.photo_url : null;
     const file = f.get("photo");
-    if (!photoUrl && !(file && file.size)) {
-      toast(fr
-        ? "Ajoute la photo du plat : elle est obligatoire, c'est la couverture du plat et de sa vidéo."
-        : "Add the dish photo: it is required, it is the cover of the dish and its video.");
+    const hasNewPhoto = Boolean(file && file.size);
+    const hasVideo = Boolean(selectedVideo || (existingVideoUrl && !removeExistingVideo));
+    if (!photoUrl && !hasNewPhoto && !hasVideo) {
+      showDishError(fr
+        ? "Ajoute une photo du plat, ou une vidéo courte : les clients doivent voir ton plat."
+        : "Add a dish photo, or a short video: customers need to see your dish.");
       return;
     }
     const btn = e.target.querySelector("button[type=submit]"); btn.disabled = true;
@@ -3779,11 +4068,23 @@ function openDishForm(dish, fr) {
       if (progressText) progressText.textContent = label;
     };
     try {
-      if (file && file.size) photoUrl = await fileToDataURL(file, 900);
+      if (hasNewPhoto) photoUrl = await fileToDataURL(file, 900);
+      else if (!photoUrl && selectedVideo) {
+        /* Vidéo sans photo : une image de la vidéo devient la couverture. */
+        photoUrl = await videoFrameToDataURL(selectedVideo.file, 900);
+      }
     } catch (err) {
       btn.disabled = false;
-      toast(fr ? "Cette photo n'a pas pu être lue. Essaie une autre photo."
-               : "This photo could not be read. Try another photo.");
+      showDishError(fr
+        ? "La photo n'a pas pu être lue. Essaie une autre photo, ou ajoute une photo en plus de la vidéo."
+        : "The photo could not be read. Try another photo, or add a photo as well as the video.");
+      return;
+    }
+    if (!photoUrl) {
+      btn.disabled = false;
+      showDishError(fr
+        ? "Ajoute aussi une photo du plat : elle servira de couverture."
+        : "Also add a dish photo: it will be used as the cover.");
       return;
     }
 
@@ -3816,8 +4117,9 @@ function openDishForm(dish, fr) {
     }
 
     const payload = {
-      restaurant_id: r.id, name: f.get("name"), price, old_price: oldPrice,
-      category: f.get("category"), description: f.get("description") || null,
+      restaurant_id: r.id, name: dishName, price, old_price: oldPrice,
+      category: f.get("category"),
+      description: String(f.get("description") || "").trim() || null,
       photo_url: photoUrl, is_published: true
     };
     const wantsVideoChange = Boolean(uploaded || removeExistingVideo);
@@ -3840,7 +4142,9 @@ function openDishForm(dish, fr) {
       if (uploaded) await deleteDishVideoFile(uploaded.url);
       btn.disabled = false;
       if (progressBox) progressBox.hidden = true;
-      toast(error.message);
+      showDishError(fr
+        ? "Le plat n'a pas pu être publié. Vérifie ta connexion et réessaie."
+        : "The dish could not be published. Check your connection and try again.");
       return;
     }
     /* Ancien fichier supprimé seulement après publication réussie. */
@@ -3854,7 +4158,42 @@ function openDishForm(dish, fr) {
             : "Dish published with its photo. Video is coming, try again soon.")
       : (fr ? "Plat publié" : "Dish published"));
     await loadData(); await refreshSession(); renderRestaurant();
+    openAccSection("plats");
   };
+}
+function videoFrameToDataURL(file, maxSize) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    let done = false;
+    const finish = (fn, value) => {
+      if (done) return;
+      done = true;
+      URL.revokeObjectURL(url);
+      fn(value);
+    };
+    const timer = setTimeout(() => finish(reject, new Error("video frame timeout")), 8000);
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "metadata";
+    video.onloadedmetadata = () => {
+      const target = Math.min(0.6, Math.max(0, (video.duration || 1) / 3));
+      try { video.currentTime = target; } catch (e) { /* première image */ }
+    };
+    video.onseeked = () => {
+      clearTimeout(timer);
+      try {
+        const scale = Math.min(1, maxSize / Math.max(video.videoWidth || maxSize, video.videoHeight || maxSize));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round((video.videoWidth || maxSize) * scale));
+        canvas.height = Math.max(1, Math.round((video.videoHeight || maxSize) * scale));
+        canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+        finish(resolve, canvas.toDataURL("image/jpeg", 0.82));
+      } catch (e) { finish(reject, e); }
+    };
+    video.onerror = () => { clearTimeout(timer); finish(reject, new Error("video frame")); };
+    video.src = url;
+  });
 }
 
 /* ---------- Commandes du restaurant + son ---------- */
@@ -4453,7 +4792,11 @@ const FAQ = {
     ["Je suis un restaurant, comment commencer ?",
      "Compte → Je suis un restaurant → S'inscrire. Connecte-toi avec Google ou ton email, remplis les informations de ton restaurant, publie tes plats avec photos et prix, puis télécharge ton affiche QR. C'est gratuit jusqu'au " + FREE_UNTIL + "."],
     ["Comment publier mes plats ?",
-     "Dans ton espace restaurant, section « Mes plats publiés », appuie sur « Ajouter un plat » : photo, nom, prix en FCFA. « Voir mon plat » te montre le plat comme tes clients le voient."],
+     "Dans ton espace restaurant, section « Mes plats publiés », appuie sur le grand bouton « Ajouter un plat » en haut : photo ou vidéo courte, nom, prix en FCFA, catégorie, puis « Publier mon plat ». « Voir mon plat » te montre le plat comme tes clients le voient."],
+    ["Puis-je envoyer mes plats à Muse pour les publier ?",
+     "Tu peux envoyer tes plats à Muse avec photo, nom et prix, et il t'aide à les publier un par un. Prépare une belle photo ou une vidéo courte de 30 secondes maximum pour chaque plat."],
+    ["Comment voir ou changer l'email de mon compte ?",
+     "Connecte-toi, puis regarde dans Compte sous ton nom, ou dans Paramètres → « Mon compte » → Email. Pour changer, appuie sur « Changer mon email » : un email de confirmation partira à la nouvelle adresse, et l'ancien email reste valable jusqu'à la confirmation."],
     ["Combien de plats puis-je publier gratuitement ?",
      "Avec l'offre Essentiel, gratuite jusqu'au " + FREE_UNTIL + " : 20 plats, menu numérique et QR code. Choice (4 000 FCFA/mois) et Premium (7 000 FCFA/mois) donnent les plats illimités et les commandes en ligne."],
     ["Les coupons et réductions fonctionnent-ils ?",
@@ -4471,7 +4814,11 @@ const FAQ = {
     ["I run a restaurant, how do I start?",
      "Account → I run a restaurant → Sign up. Log in with Google or your email, fill in your restaurant details, publish your dishes with photos and prices, then download your QR poster. It is free until March 31, 2027."],
     ["How do I publish my dishes?",
-     "In your restaurant space, “My published dishes” section, tap “Add a dish”: photo, name, price in FCFA. “View” shows the dish exactly as your customers see it."],
+     "In your restaurant space, “My published dishes” section, tap the big “Add a dish” button at the top: photo or short video, name, price in FCFA, category, then “Publish my dish”. “View” shows the dish exactly as your customers see it."],
+    ["Can I send my dishes to Muse to publish them?",
+     "You can send your dishes to Muse with a photo, name and price, and it will help you publish them one by one. Prepare a nice photo or a short video of 30 seconds maximum for each dish."],
+    ["How do I see or change my account email?",
+     "Log in, then look in Account under your name, or in Settings → “My account” → Email. To change it, tap “Change my email”: a confirmation email will be sent to the new address, and the old email stays valid until confirmation."],
     ["How many dishes can I publish for free?",
      "With the Essentiel plan, free until March 31, 2027: 20 dishes, digital menu and QR code. Choice (4,000 FCFA/month) and Premium (7,000 FCFA/month) give unlimited dishes and online orders."],
     ["Do coupons and discounts work?",
@@ -4944,6 +5291,10 @@ function init() {
     if (followRest) { toggleFollowRestaurant(followRest.dataset.followRest); return; }
     const orderFilterBtn = e.target.closest("[data-order-filter]");
     if (orderFilterBtn) { openOrdersFiltered(orderFilterBtn.dataset.orderFilter); return; }
+    const changeEmailBtn = e.target.closest("[data-change-email]");
+    if (changeEmailBtn) { openChangeEmailSheet(); return; }
+    const emailLoginBtn = e.target.closest("[data-email-login]");
+    if (emailLoginBtn) { $("#legalModal").hidden = true; openAuth("login"); return; }
     const infoBtn = e.target.closest("[data-info]");
     if (infoBtn) { openInfoSheet(infoBtn.dataset.info); return; }
     const infoGo = e.target.closest("[data-info-go]");
