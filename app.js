@@ -202,6 +202,12 @@ const state = {
     catch (e) { return {}; } })(),
   lastRemovedCart: null,
   myOrders: JSON.parse(localStorage.getItem("zangora_my_orders") || "[]"),
+  favorites: loadJSON("zangora_favorites", []),
+  followedRestaurants: loadJSON("zangora_followed_restaurants", []),
+  addresses: loadJSON("zangora_addresses", []),
+  orderFilter: "all",
+  orderStatuses: {},
+  assistantMessages: [],
   seenOrderIds: new Set(JSON.parse(localStorage.getItem("zangora_seen_orders") || "[]")),
   soundOn: localStorage.getItem("zangora_sound") !== "off",
   audioCtx: null,
@@ -388,6 +394,8 @@ function dishCardHTML(d, compact) {
     ? Math.min(100, Math.round((sold / stock) * 100)) : null;
   return `<div class="dish-card reveal-card${compact ? " dish-card-compact" : ""}" data-dish="${d.id}" role="button" tabindex="0">
     ${pct ? `<span class="promo-badge">-${pct}%</span>` : ""}
+    <button class="fav-btn ${isFavDish(d.id) ? "is-fav" : ""}" data-fav-dish="${d.id}"
+      aria-pressed="${isFavDish(d.id)}" aria-label="${homeText("Favori", "Favourite")}">${isFavDish(d.id) ? "♥" : "♡"}</button>
     ${photo}
     <div class="dish-body">
       ${pct ? `<span class="dish-flag flash-flag">⚡ ${t("flash")}</span>` : popular ? `<span class="dish-flag popular-flag">★ ${homeText("Populaire", "Popular")}</span>` : ""}
@@ -950,6 +958,8 @@ function openShop(id) {
       <a class="btn green" target="_blank" rel="noopener" href="https://wa.me/${esc(phone.replace("+", ""))}">${t("whatsapp")}</a>` : ""}
       <a class="btn" target="_blank" rel="noopener"
          href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.name + " " + (r.quartier || "") + " " + r.city)}">📍 ${t("directions")}</a>
+      <button class="btn ${isFollowedRestaurant(r.id) ? "green" : ""}" data-follow-rest="${r.id}">
+        ${isFollowedRestaurant(r.id) ? "♥ " + homeText("Suivi", "Following") : "♡ " + homeText("Suivre", "Follow")}</button>
     </div>
     <h3>${t("dishes")}</h3>
     ${dishes.length ? `<div class="dish-grid">${dishes.map(dishCardHTML).join("")}</div>`
@@ -1462,7 +1472,7 @@ function openCheckout(restaurantId) {
     if (state.cartModes) delete state.cartModes[restaurantId];
     state.lastRemovedCart = null;
     saveCart(); saveCartModes(); updateCartBadge();
-    state.myOrders.unshift({ code, phone: phone.full, restaurant: r.name, total: totals.total });
+    state.myOrders.unshift({ code, phone: phone.full, restaurant: r.name, restaurantId: r.id, total: totals.total });
     localStorage.setItem("zangora_my_orders", JSON.stringify(state.myOrders.slice(0, 30)));
     toast(fr ? "Commande envoyée au restaurant" : "Order sent to the restaurant");
     $("#formSheet").innerHTML = `
@@ -1487,15 +1497,29 @@ function openCheckout(restaurantId) {
 /* ---------- Suivi des commandes ---------- */
 const STATUS_STEPS = ["nouvelle", "acceptee", "en_preparation", "prete", "terminee"];
 async function renderOrders() {
-  const mine = state.myOrders;
-  $("#ordersContent").innerHTML = `
+  const fr = state.lang !== "en";
+  const wanted = ORDER_FILTERS[state.orderFilter || "all"];
+  const mine = wanted
+    ? state.myOrders.filter((o) => wanted.includes(state.orderStatuses[o.code]))
+    : state.myOrders;
+  const chip = (key, label) => `<button class="sort-chip ${state.orderFilter === key ? "active" : ""}"
+    data-order-filter="${key}">${label}</button>`;
+  const filterChips = `<div class="order-filter-chips">
+    ${chip("all", fr ? "Toutes" : "All")}${chip("topay", fr ? "À payer" : "To pay")}
+    ${chip("preparing", fr ? "En préparation" : "Preparing")}
+    ${chip("ready", fr ? "Prêtes / livraison" : "Ready / delivery")}
+    ${chip("review", fr ? "Ajouter un avis" : "Add a review")}
+    ${chip("history", fr ? "Historique" : "History")}</div>`;
+  $("#ordersContent").innerHTML = filterChips + `
     ${mine.length ? mine.map((o, i) => `<div class="card" id="myOrder-${i}">
         <div class="kv"><span><strong>${esc(o.restaurant || "")}</strong><br>
           <span class="muted small">${esc(o.code)} · ${fcfa(o.total)}</span></span>
           <span class="status-pill" data-status>…</span></div>
         <div data-track></div>
       </div>`).join("")
-      : `<div class="empty"><span class="empty-icon">🧾</span>${t("trackHint")}</div>`}
+      : `<div class="empty"><span class="empty-icon">🧾</span>${state.myOrders.length
+          ? (fr ? "Aucune commande dans cette partie pour le moment." : "No order in this section yet.")
+          : t("trackHint")}</div>`}
     <div class="card">
       <h3 style="margin-top:0">${t("findOrder")}</h3>
       <form id="findOrderForm">
@@ -1511,11 +1535,14 @@ async function renderOrders() {
     const { data } = await sb.rpc("get_order_by_code", { p_code: o.code, p_phone: o.phone });
     const row = data && data[0];
     if (!row) { box.querySelector("[data-status]").textContent = "?"; return; }
+    state.orderStatuses[o.code] = row.status;
     box.querySelector("[data-status]").textContent = t("status_" + row.status);
     box.querySelector("[data-status]").className =
       "status-pill" + (row.status === "terminee" || row.status === "prete" ? " done"
         : row.status === "annulee" ? " cancel" : "");
-    box.querySelector("[data-track]").innerHTML = trackHTML(row);
+    box.querySelector("[data-track]").innerHTML = trackHTML(row) +
+      (row.status === "terminee" && o.restaurantId
+        ? `<button class="btn" style="margin-top:10px" data-review="${o.restaurantId}">✏️ ${t("writeReview")}</button>` : "");
   });
   $("#findOrderForm").onsubmit = async (e) => {
     e.preventDefault();
@@ -1990,75 +2017,268 @@ async function afterAuth() {
   showView(state.myRestaurant ? "restaurant" : "account");
 }
 
-/* ---------- Compte client (rangé façon AliExpress) ---------- */
+/* ---------- Compte client (comme les captures d'Aziz, façon AliExpress) ---------- */
+function loadJSON(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem(key) || "null"); return v == null ? fallback : v; }
+  catch (e) { return fallback; }
+}
+function saveJSON(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {} }
+function isFavDish(id) { return (state.favorites || []).includes(id); }
+function isFollowedRestaurant(id) { return (state.followedRestaurants || []).includes(id); }
+function toggleFavDish(id) {
+  state.favorites = state.favorites || [];
+  const i = state.favorites.indexOf(id);
+  if (i >= 0) state.favorites.splice(i, 1); else state.favorites.push(id);
+  saveJSON("zangora_favorites", state.favorites);
+  toast(i >= 0
+    ? homeText("Retiré des favoris", "Removed from favourites")
+    : homeText("Ajouté aux favoris ♡", "Added to favourites ♡"));
+  renderHome();
+  if (!$("#view-account").hidden) renderAccount();
+  if (!$("#legalModal").hidden && $("#legalSheet").dataset.kind === "favorites") openInfoSheet("favorites");
+}
+function toggleFollowRestaurant(id) {
+  state.followedRestaurants = state.followedRestaurants || [];
+  const i = state.followedRestaurants.indexOf(id);
+  if (i >= 0) state.followedRestaurants.splice(i, 1); else state.followedRestaurants.push(id);
+  saveJSON("zangora_followed_restaurants", state.followedRestaurants);
+  toast(i >= 0
+    ? homeText("Restaurant retiré des suivis", "Restaurant unfollowed")
+    : homeText("Restaurant suivi ♡", "Restaurant followed ♡"));
+  if (!$("#view-shop").hidden) openShop(id);
+  if (!$("#view-account").hidden) renderAccount();
+  if (!$("#legalModal").hidden && $("#legalSheet").dataset.kind === "followed") openInfoSheet("followed");
+}
+/* Statuts réels des commandes suivies sur ce téléphone (code + numéro). */
+let orderStatusFetchAt = 0;
+async function refreshMyOrderStatuses() {
+  if (!sb || !state.myOrders.length) return;
+  if (Date.now() - orderStatusFetchAt < 20000) return;
+  orderStatusFetchAt = Date.now();
+  let changed = false;
+  await Promise.all(state.myOrders.slice(0, 20).map(async (o) => {
+    try {
+      const { data } = await sb.rpc("get_order_by_code", { p_code: o.code, p_phone: o.phone });
+      const row = data && data[0];
+      if (row && state.orderStatuses[o.code] !== row.status) {
+        state.orderStatuses[o.code] = row.status; changed = true;
+      }
+    } catch (e) { /* on garde l'ancien statut connu */ }
+  }));
+  if (changed && !$("#view-account").hidden) renderAccount();
+}
+const ORDER_FILTERS = {
+  all: null,
+  topay: ["prete"],
+  preparing: ["acceptee", "en_preparation"],
+  ready: ["prete"],
+  review: ["terminee"],
+  history: ["terminee", "annulee"]
+};
+function orderCountFor(filter) {
+  const wanted = ORDER_FILTERS[filter];
+  if (!wanted) return state.myOrders.length;
+  return state.myOrders.filter((o) => wanted.includes(state.orderStatuses[o.code])).length;
+}
+function openOrdersFiltered(filter) {
+  state.orderFilter = filter || "all";
+  showView("orders");
+}
+
 function renderAccount() {
   const fr = state.lang !== "en";
-  const name = state.user
-    ? (state.user.user_metadata && state.user.user_metadata.full_name) || state.user.email
-    : t("welcome");
-  const menuRow = (icon, label, sub, attrs) => `
-    <button class="menu-row" ${attrs}><span class="m-icon">${icon}</span>
-      <span class="m-label">${label}${sub ? `<small>${sub}</small>` : ""}</span>
-      <span class="m-arrow">›</span></button>`;
+  const fullName = state.user && state.user.user_metadata &&
+    (state.user.user_metadata.full_name || state.user.user_metadata.name);
+  const displayName = fullName || t("welcome");
+  const avatarSource = state.myRestaurant ||
+    { name: fullName || (state.user ? state.user.email : "B") };
+  const sub = state.myRestaurant
+    ? `${state.myRestaurant.name} · ${state.myRestaurant.city}`
+    : state.user ? (state.user.email || "")
+    : fr ? "Commande sans compte, ou crée ton restaurant."
+         : "Order with no account, or create your restaurant.";
+  const publishedCount = state.myRestaurant
+    ? ((state.myDishes && state.myDishes.length)
+        ? state.myDishes.filter((d) => d.is_published).length
+        : state.dishes.filter((d) => d.restaurant_id === state.myRestaurant.id).length)
+    : 0;
+  const iconItem = (icon, label, attrs, badge) => `
+    <button class="acc-icon-item" ${attrs}>
+      <span class="acc-icon-glyph" aria-hidden="true">${icon}${badge ? `<em class="acc-icon-badge">${badge}</em>` : ""}</span>
+      <span>${label}</span></button>`;
+  const orderItem = (icon, label, filter) =>
+    iconItem(icon, label, `data-order-filter="${filter}"`, orderCountFor(filter) || "");
+  const scrollRow = (items) => `
+    <div class="acc-scroll-row">${items}</div>
+    <div class="acc-scroll-dots" aria-hidden="true"><i class="active"></i><i></i></div>`;
+  const helpRow = (icon, label, attrs) => `
+    <button class="acc-help-row" ${attrs}><span class="acc-help-icon" aria-hidden="true">${icon}</span>
+      <span>${label}</span><span class="m-arrow">›</span></button>`;
+
+  const restaurantCard = state.myRestaurant ? `
+    <div class="acc-dishes-row">
+      <button class="acc-dishes-card" data-action="my-dishes">
+        <span class="acc-dishes-icon" aria-hidden="true">🍴</span>
+        <span class="acc-dishes-copy"><strong>${fr ? "Mes plats publiés" : "My published dishes"} · ${publishedCount}</strong>
+        <small>${fr ? "Entrer voir, modifier ou masquer tes plats" : "View, edit or hide your dishes"}</small></span>
+        <span class="acc-card-arrow" aria-hidden="true">›</span>
+      </button>
+      <button class="acc-shop-card" data-shop="${state.myRestaurant.id}">
+        <span aria-hidden="true">🏪</span><strong>${t("myShop")}</strong>
+      </button>
+    </div>` : `
+    <button class="acc-restaurant-card" data-action="restaurant-cta">
+      <span class="acc-restaurant-icon" aria-hidden="true">🏪</span>
+      <span><strong>${fr ? "Je suis un restaurant" : "I run a restaurant"}</strong>
+      <small>${fr ? `Se connecter ou s'inscrire · Gratuit jusqu'au ${FREE_UNTIL}`
+                  : "Log in or sign up · Free until March 31, 2027"}</small></span>
+      <span class="acc-card-arrow" aria-hidden="true">›</span>
+    </button>`;
+
+  const recommended = state.dishes.slice()
+    .sort((a, b) => promoPct(b) - promoPct(a)).slice(0, 6);
+
   $("#accountContent").innerHTML = `
-    <div class="profile-head">
-      ${avatarHTML(state.myRestaurant || { name: name === t("welcome") ? "Z" : name }, Boolean(state.myRestaurant))}
-      <div>
-        <h2>${esc(name)}</h2>
-        <p class="muted">${state.myRestaurant
-          ? esc(state.myRestaurant.name) + " · " + esc(state.myRestaurant.city)
-          : state.user
-            ? esc(state.user.email || "")
-            : fr ? "Commande sans compte, ou crée ton restaurant." : "Order with no account, or create your restaurant."}</p>
-        ${state.myRestaurant ? `<span class="plan-badge">${PLANS[state.myRestaurant.plan].name}</span> ${openBadge(state.myRestaurant)}` : ""}
+  <div class="account-page">
+    <div class="acc-profile">
+      ${avatarHTML(avatarSource, true)}
+      <div class="acc-profile-copy">
+        <h2>${esc(displayName)}</h2>
+        <p>${esc(sub)}</p>
+        ${state.myRestaurant ? `<span class="plan-badge">${(PLANS[state.myRestaurant.plan] || PLANS.essentiel).name}</span> ${openBadge(state.myRestaurant)}` : ""}
+      </div>
+      <div class="acc-profile-actions">
+        <button type="button" id="accLangBtn" aria-label="${t("language")}">🌐<small>${state.lang.toUpperCase()}</small></button>
+        <button type="button" data-info="settings" aria-label="${t("settings")}">⚙️</button>
+        <button type="button" data-info="notifications" aria-label="Notifications">🔔</button>
       </div>
     </div>
-    ${state.myRestaurant ? `<div class="big-dishes-btn">
-        <button class="btn primary" id="accMyDishes">🍛 ${fr ? "Mes plats publiés" : "My published dishes"}</button>
-        <button class="btn" data-shop="${state.myRestaurant.id}">🏪 ${t("myShop")}</button>
-      </div>` : ""}
+
     ${!CONFIGURED ? `<div class="card"><strong>${fr ? "Configuration en cours" : "Setup in progress"}</strong>
       <p class="muted">${fr
-        ? "Les comptes seront actifs dès que le patron de Zangora aura fini le branchement Supabase et Google."
-        : "Accounts will go live once the Zangora owner finishes the Supabase and Google setup."}</p></div>` : ""}
-    ${CONFIGURED && !state.myRestaurant ? `
-      <button class="btn primary full" style="margin-top:14px;padding:14px" id="accCreateRest">
-        🍽️ ${t("restaurantCta")}</button>
-      ${!state.user ? `<button class="btn full" style="margin-top:10px" id="accLogin">${t("login")}</button>` : ""}` : ""}
-    <div class="menu-list">
-      ${menuRow("🧾", t("myOrders"), fr ? "Suivre tes commandes" : "Track your orders", 'data-nav-go="orders"')}
-      ${menuRow("🛒", t("cart"), cartCount() ? cartCount() + (fr ? " plat(s)" : " dish(es)") : (fr ? "Vide pour le moment" : "Empty for now"), 'data-nav-go="cart"')}
-      ${menuRow("▣", t("scan"), fr ? "Scanner le QR code d'un restaurant" : "Scan a restaurant QR code", 'data-nav-go="scan"')}
-      ${state.myRestaurant ? menuRow("🍽️", t("myRestaurant"), esc(state.myRestaurant.name), 'data-nav-go="restaurant"') : ""}
-      ${menuRow("🎟️", t("coupons"), t("couponsSoon"), 'id="accCoupons"')}
+        ? "Les comptes seront actifs dès que le patron de Zangora aura fini le branchement."
+        : "Accounts will go live once the Zangora owner finishes the setup."}</p></div>` : ""}
+
+    ${isAdmin() ? `
+    <button class="acc-admin-card" data-nav-go="admin">
+      <span class="acc-admin-icon" aria-hidden="true">▦</span>
+      <span><strong>${fr ? "Mon tableau administrateur" : "My admin dashboard"}</strong>
+      <small>${fr ? "L'écran du patron de Zangora, à part des restaurants · visible par toi seul"
+                  : "The Zangora owner's screen, separate from restaurants · only you can see it"}</small></span>
+      <span class="acc-card-arrow" aria-hidden="true">›</span>
+    </button>` : ""}
+
+    ${restaurantCard}
+
+    <button class="acc-trust" data-info="receipt">
+      <span aria-hidden="true">🛡️</span>
+      <span><strong>${fr ? "Paiement à la réception" : "Pay on receipt"}</strong>
+      ${fr ? "sur toutes les commandes Zangora" : "on every Zangora order"}</span>
+      <span class="m-arrow">›</span>
+    </button>
+
+    <section class="acc-section">
+      <div class="acc-section-head"><h3>${t("myOrders")}</h3>
+        <button class="acc-see-all" data-order-filter="all">${fr ? "Voir tout" : "See all"} ›</button></div>
+      <div class="acc-icon-row acc-orders-row">
+        ${orderItem("🧾", fr ? "À payer" : "To pay", "topay")}
+        ${orderItem("🍲", fr ? "En préparation" : "Preparing", "preparing")}
+        ${orderItem("🛵", fr ? "Prêtes / livraison" : "Ready / delivery", "ready")}
+        ${orderItem("✏️", fr ? "Ajouter un avis" : "Add a review", "review")}
+        ${orderItem("🕘", fr ? "Historique" : "History", "history")}
+      </div>
+    </section>
+
+    <section class="acc-section">
+      <div class="acc-icon-row">
+        ${iconItem("🕘", fr ? "Historique" : "History", 'data-order-filter="history"')}
+        ${iconItem("♡", fr ? "Liste de favoris" : "Favourites", 'data-info="favorites"', (state.favorites || []).length || "")}
+        ${iconItem("🎟️", fr ? "Coupons" : "Coupons", 'data-info="coupons"')}
+        ${iconItem("🏪", fr ? "Restaurants suivis" : "Followed", 'data-info="followed"', (state.followedRestaurants || []).length || "")}
+      </div>
+    </section>
+
+    <div class="acc-promo-row">
+      <div class="acc-promo-card is-grouped">
+        <strong>${fr ? "Offres groupées" : "Bundle offers"}</strong>
+        <small>${fr ? "Bientôt disponibles" : "Coming soon"}</small>
+        <button type="button" data-info="grouped">${fr ? "Découvrir" : "Discover"}</button>
+        <span class="acc-promo-bubble" aria-hidden="true">🛒</span>
+      </div>
+      <div class="acc-promo-card is-coupons">
+        <strong>${fr ? "Coupons" : "Coupons"} <em>${t("soon")}</em></strong>
+        <small>${fr ? "À gagner, pas pour tout le monde" : "To be earned, not for everyone"}</small>
+        <button type="button" data-info="coupons">${fr ? "Voir les coupons" : "See coupons"}</button>
+        <span class="acc-promo-bubble" aria-hidden="true">🎁</span>
+      </div>
     </div>
-    ${isAdmin() ? `<div class="acc admin-entry"><button class="acc-head" data-nav-go="admin">
-        <span>👑 ${fr ? "Mon tableau administrateur" : "My admin dashboard"}
-        <small>${fr ? "Visible par toi seul" : "Only you can see this"}</small></span>
-        <span class="acc-arrow">›</span></button></div>` : ""}
-    <div class="menu-list">
-      ${menuRow("🌐", t("language"), state.lang === "fr" ? "Français · English" : "English · Français", 'id="accountLang"')}
-      ${menuRow("⚙️", t("settings"), fr ? "Langue, aide et informations" : "Language, help and information", 'data-legal="help"')}
-      ${menuRow("❓", t("help"), fr ? "Questions et réponses" : "Questions and answers", 'data-legal="help"')}
-      ${menuRow("📄", t("terms"), "", 'data-legal="terms"')}
-      ${menuRow("🔒", t("privacy"), "", 'data-legal="privacy"')}
-    </div>
-    <p class="muted small" style="text-align:center;margin-top:14px">
-      Zangora · ${t("slogan")}<br>${fr ? "Support bientôt disponible." : "Support coming soon."}</p>
-    ${state.user ? `<button class="btn danger full" style="margin-top:10px" id="accLogout">${t("logout")}</button>` : ""}`;
+
+    ${state.myRestaurant ? `
+    <button class="acc-restaurant-card" data-nav-go="restaurant">
+      <span class="acc-restaurant-icon" aria-hidden="true">🏪</span>
+      <span><strong>${t("myRestaurant")}</strong>
+      <small>${esc(state.myRestaurant.name)} · ${fr ? "commandes, horaires, QR code, statistiques"
+                                                     : "orders, hours, QR code, statistics"}</small></span>
+      <span class="acc-card-arrow" aria-hidden="true">›</span>
+    </button>` : ""}
+
+    <button class="acc-assistant-card" data-open-assistant>
+      <span class="acc-assistant-icon" aria-hidden="true">💬</span>
+      <span><strong>${fr ? "Questions et réponses" : "Questions and answers"}</strong>
+      <small>${fr ? "Demande un plat, une promo, un restaurant ouvert…" : "Ask for a dish, a deal, an open restaurant…"}</small></span>
+      <span class="acc-card-arrow" aria-hidden="true">›</span>
+    </button>
+
+    <section class="acc-section acc-scroll-section">
+      ${scrollRow(
+        iconItem("🎧", fr ? "Service client" : "Customer service", 'data-info="service"') +
+        iconItem("👛", fr ? "Paiement" : "Payment", 'data-info="payment"') +
+        iconItem("🎁", "Bonus", 'data-info="bonus"') +
+        iconItem("🤲", fr ? "Payer à la réception" : "Pay on receipt", 'data-info="receipt"') +
+        iconItem("📍", fr ? "Mes adresses" : "My addresses", 'data-info="addresses"'))}
+    </section>
+    <section class="acc-section acc-scroll-section">
+      ${scrollRow(
+        iconItem("🏅", fr ? "Avantages" : "Benefits", 'data-info="benefits"') +
+        iconItem("✏️", "Suggestion", 'data-info="suggestion"') +
+        iconItem("❓", fr ? "Questions et réponses" : "Questions and answers", "data-open-assistant") +
+        iconItem("🛡️", fr ? "Avertissement de sécurité" : "Safety warning", 'data-info="security"') +
+        iconItem("ℹ️", "Informations", 'data-info="info"'))}
+    </section>
+
+    <section class="acc-section">
+      <div class="acc-section-head"><h3>${fr ? "Aide et informations" : "Help and information"}</h3></div>
+      <div class="acc-help-list">
+        ${helpRow("🧭", fr ? "Aide et contact" : "Help and contact", 'data-info="service"')}
+        ${helpRow("📄", t("terms"), 'data-legal="terms"')}
+        ${helpRow("🔒", t("privacy"), 'data-legal="privacy"')}
+      </div>
+    </section>
+
+    ${recommended.length ? `
+    <section class="acc-section">
+      <div class="acc-section-head"><h3>${fr ? "Vous aimerez aussi" : "You may also like"}</h3></div>
+      <div class="dish-grid">${recommended.map((d) => dishCardHTML(d)).join("")}</div>
+    </section>` : ""}
+
+    ${CONFIGURED && !state.user ? `
+    <button class="btn primary full acc-login-btn" id="accLogin">${t("login")} / ${t("signup")}</button>` : ""}
+    ${state.user ? `<button class="btn danger full acc-login-btn" id="accLogout">${t("logout")}</button>` : ""}
+    <p class="muted small acc-foot">Zangora · ${t("slogan")}<br>
+      ${fr ? "Support bientôt disponible." : "Support coming soon."}</p>
+  </div>`;
   const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
-  on("#accCreateRest", () => state.user ? afterAuth() : openAuth("signup"));
+  on("#accLangBtn", () => { toggleLang(); updateRotatingText(true); updateSearchPlaceholder(true); });
   on("#accLogin", () => openAuth("login"));
-  on("#accMyDishes", () => { showView("restaurant"); openAccSection("plats"); });
-  on("#accCoupons", () => toast(t("couponsSoon")));
-  on("#accountLang", toggleLang);
   on("#accLogout", async () => {
-    await sb.auth.signOut();
+    if (sb) await sb.auth.signOut();
     state.user = null; state.myRestaurant = null; state.myDishes = [];
     clearInterval(state.pollTimer);
     $("#accountBadge").hidden = true;
     renderAccount(); renderHome(); toast(t("logout"));
   });
+  refreshMyOrderStatuses();
+  setupReveal("#view-account");
 }
 function openAccSection(id) {
   setTimeout(() => {
@@ -2067,6 +2287,494 @@ function openAccSection(id) {
     const el = $(`#restaurantContent [data-acc="${id}"]`);
     if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
   }, 60);
+}
+
+/* ---------- Feuilles d'information du compte (honnêtes, sans faux solde) ---------- */
+function openInfoSheet(kind) {
+  const fr = state.lang !== "en";
+  const L = (a, b) => fr ? a : b;
+  let body = "";
+  const soon = `<span class="soon-badge">${t("soon")}</span>`;
+  if (kind === "favorites") {
+    const dishes = (state.favorites || []).map(dishById).filter(Boolean);
+    body = `<h2>♡ ${L("Liste de favoris", "Favourites")}</h2>` + (dishes.length
+      ? `<div class="dish-grid">${dishes.map((d) => dishCardHTML(d)).join("")}</div>`
+      : `<div class="empty"><span class="empty-icon">♡</span>
+         ${L("Aucun plat favori pour le moment. Appuie sur le cœur d'un plat pour le garder ici.",
+             "No favourite dish yet. Tap the heart on a dish to keep it here.")}
+         <br><br><button class="btn primary" data-info-go="boutique">${L("Découvrir les restaurants", "Discover restaurants")}</button></div>`);
+  } else if (kind === "followed") {
+    const rests = (state.followedRestaurants || []).map(restaurantById).filter(Boolean);
+    body = `<h2>🏪 ${L("Restaurants suivis", "Followed restaurants")}</h2>` + (rests.length
+      ? rests.map((r) => `<div class="acc-follow-row">
+          <button class="acc-follow-main" data-shop="${r.id}">${avatarHTML(r)}
+            <span><strong>${esc(r.name)}</strong><small>${esc(r.quartier || "")}${r.quartier ? ", " : ""}${esc(r.city)} · ${esc(openStatus(r).label)}</small></span>
+            <span class="m-arrow">›</span></button>
+          <button class="btn small-btn" data-follow-rest="${r.id}">${L("Ne plus suivre", "Unfollow")}</button>
+        </div>`).join("")
+      : `<div class="empty"><span class="empty-icon">🏪</span>
+         ${L("Tu ne suis aucun restaurant pour le moment. Ouvre une boutique et appuie sur « Suivre ».",
+             "You follow no restaurant yet. Open a shop and tap “Follow”.")}
+         <br><br><button class="btn primary" data-info-go="boutique">${L("Découvrir les restaurants", "Discover restaurants")}</button></div>`);
+  } else if (kind === "addresses") {
+    const addresses = state.addresses || [];
+    body = `<h2>📍 ${L("Mes adresses", "My addresses")}</h2>
+      <p class="muted">${L("Gardées sur ce téléphone, pour aller plus vite à la commande.",
+                           "Kept on this phone, to order faster.")}</p>
+      ${addresses.length ? addresses.map((a, i) => `<div class="acc-address-row">
+          <span><strong>${esc(a.label || L("Adresse", "Address"))}</strong><small>${esc(a.text)}</small></span>
+          <button class="btn small-btn danger" data-address-delete="${i}">${L("Supprimer", "Delete")}</button>
+        </div>`).join("")
+        : `<p class="muted">${L("Aucune adresse enregistrée.", "No saved address.")}</p>`}
+      <form id="addressForm">
+        <label>${L("Nom (ex. Maison, Bureau)", "Name (e.g. Home, Office)")}<input name="label" maxlength="40"></label>
+        <label>${L("Adresse complète", "Full address")} *<input name="text" required maxlength="200"
+          placeholder="${L("Quartier, rue, repère…", "Neighbourhood, street, landmark…")}"></label>
+        <button class="btn primary full" type="submit">${L("Enregistrer l'adresse", "Save address")}</button>
+      </form>`;
+  } else if (kind === "suggestion") {
+    body = `<h2>✏️ Suggestion</h2>
+      <p class="muted">${L("Une idée pour Zangora ? Écris-la ici. Elle reste gardée sur ce téléphone pour le moment : le support WhatsApp arrive bientôt, rien n'est envoyé sans toi.",
+                           "An idea for Zangora? Write it here. It stays on this phone for now: WhatsApp support is coming soon, nothing is sent without you.")}</p>
+      <form id="suggestionForm">
+        <label>${L("Ta suggestion", "Your suggestion")} *
+          <textarea name="text" rows="4" required maxlength="600"></textarea></label>
+        <button class="btn primary full" type="submit">${L("Garder ma suggestion", "Save my suggestion")}</button>
+      </form>
+      <p class="muted small" style="margin-top:10px">${L("Support bientôt disponible.", "Support coming soon.")}</p>`;
+  } else if (kind === "settings") {
+    body = `<h2>⚙️ ${t("settings")}</h2>
+      <div class="menu-list" style="margin-top:0">
+        <button class="menu-row" id="settingsLang"><span class="m-icon">🌐</span>
+          <span class="m-label">${t("language")}<small>${state.lang === "fr" ? "Français · English" : "English · Français"}</small></span>
+          <span class="m-arrow">›</span></button>
+        ${state.myRestaurant ? `<button class="menu-row" data-info-go="restaurant"><span class="m-icon">🔔</span>
+          <span class="m-label">${L("Son des nouvelles commandes", "New order sound")}
+          <small>${state.soundOn ? L("Activé", "On") : L("Coupé", "Off")} · ${L("dans Mon restaurant", "in My restaurant")}</small></span>
+          <span class="m-arrow">›</span></button>` : ""}
+        <button class="menu-row" data-open-assistant><span class="m-icon">💬</span>
+          <span class="m-label">${L("Questions et réponses", "Questions and answers")}</span>
+          <span class="m-arrow">›</span></button>
+      </div>
+      ${state.user
+        ? `<p class="muted" style="margin-top:12px">${L("Connecté avec", "Signed in as")} ${esc(state.user.email || "")}</p>
+           <button class="btn danger full" id="settingsLogout">${t("logout")}</button>`
+        : `<button class="btn primary full" id="settingsLogin">${t("login")} / ${t("signup")}</button>`}`;
+  } else if (kind === "notifications") {
+    body = `<h2>🔔 Notifications</h2>` + (state.myRestaurant
+      ? `<p>${L("Les nouvelles commandes de ton restaurant sonnent tant que Zangora est ouvert, et s'affichent dans « Commandes du jour ».",
+                "New orders for your restaurant ring while Zangora is open, and appear in “Today's orders”.")}</p>
+         <button class="btn primary full" data-info-go="restaurant">${t("myRestaurant")}</button>`
+      : state.myOrders.length
+        ? `<p>${L("Suis l'avancement de tes commandes dans « Mes commandes ».",
+                  "Track your orders in “My orders”.")}</p>
+           <button class="btn primary full" data-info-go="orders">${t("myOrders")}</button>`
+        : `<div class="empty"><span class="empty-icon">🔔</span>
+           ${L("Aucune notification pour le moment.", "No notifications yet.")}</div>`);
+  } else {
+    const pages = {
+      service: ["🎧", L("Service client", "Customer service"),
+        L("Le support WhatsApp de Zangora arrive bientôt. En attendant, l'assistant « Questions et réponses » répond tout de suite sur les plats, les restaurants et les commandes, et chaque restaurant peut être appelé ou joint sur WhatsApp depuis sa boutique.",
+          "Zangora WhatsApp support is coming soon. Meanwhile, the “Questions and answers” assistant replies right away about dishes, restaurants and orders, and every restaurant can be called or messaged on WhatsApp from its shop."),
+        `<button class="btn primary full" data-open-assistant>${L("Ouvrir Questions et réponses", "Open Questions and answers")}</button>`],
+      payment: ["👛", L("Paiement", "Payment"),
+        L("Sur Zangora, tu paies directement le restaurant : en espèces au retrait, ou à la réception de ta livraison. Zangora ne touche pas l'argent de ta commande et ne demande jamais ta carte bancaire.",
+          "On Zangora, you pay the restaurant directly: in cash on pickup, or when your delivery arrives. Zangora never touches your order money and never asks for your bank card."), ""],
+      receipt: ["🤲", L("Payer à la réception", "Pay on receipt"),
+        L("Commande sans compte, puis paie le restaurant quand tu récupères ton plat ou quand le livreur arrive. Vérifie ton plat avant de payer, et garde ton code de commande ZG-XXXX.",
+          "Order with no account, then pay the restaurant when you pick up your dish or when the rider arrives. Check your dish before paying, and keep your ZG-XXXX order code."), ""],
+      bonus: ["🎁", "Bonus",
+        L("Les bonus arrivent bientôt. Ils se gagneront, ils ne seront pas donnés à tout le monde. Aucun solde n'existe pour le moment, donc aucun faux bonus n'est affiché.",
+          "Bonuses are coming soon. They will be earned, not given to everyone. No balance exists yet, so no fake bonus is shown."), soon],
+      coupons: ["🎟️", L("Coupons", "Coupons"),
+        L("Les coupons arrivent bientôt sur Zangora. Un code devra se gagner, il ne sera pas donné à tout le monde. Pour le moment, seules les vraies baisses de prix décidées par chaque restaurant sont des promotions.",
+          "Coupons are coming soon on Zangora. A code will have to be earned, it will not be given to everyone. For now, only real price drops set by each restaurant are promotions."), soon],
+      grouped: ["🛒", L("Offres groupées", "Bundle offers"),
+        L("Les offres groupées arrivent bientôt, avec les premiers restaurants. Elles montreront de vrais plats en promotion, sans fausse remise.",
+          "Bundle offers are coming soon, with the first restaurants. They will show real discounted dishes, with no fake discount."),
+        `<button class="btn primary full" data-info-go="home">${L("Voir les plats", "See dishes")}</button>`],
+      benefits: ["🏅", L("Avantages", "Benefits"),
+        L("Aujourd'hui, tes avantages réels : commander sans compte, payer à la réception, suivre ta commande avec ton code, et pour les restaurants, l'offre Essentiel gratuite jusqu'au " + FREE_UNTIL + ". Les coupons et bonus arrivent bientôt.",
+          "Your real benefits today: order with no account, pay on receipt, track your order with your code, and for restaurants, the free Essentiel plan until March 31, 2027. Coupons and bonuses are coming soon."), ""],
+      security: ["🛡️", L("Avertissement de sécurité", "Safety warning"),
+        L("Zangora ne te demandera jamais ton mot de passe Google, ton code de vérification ou ta carte bancaire. La connexion Google se fait sur la page officielle de Google. Méfie-toi de toute personne qui te demande un paiement en dehors du restaurant.",
+          "Zangora will never ask for your Google password, your verification code or your bank card. Google sign-in happens on Google's official page. Beware of anyone asking for payment outside the restaurant."), ""],
+      info: ["ℹ️", "Informations",
+        L("Zangora — Tous les goûts, les meilleurs prix. Menus numériques et commande en ligne pour les restaurants du Burkina Faso, de Côte d'Ivoire et du Togo. Prix en FCFA, QR code, aucune application à installer. Restaurants : gratuit jusqu'au " + FREE_UNTIL + ", puis Essentiel 2 000, Choice 4 000, Premium 7 000 FCFA/mois.",
+          "Zangora — All tastes, the best prices. Digital menus and online ordering for restaurants in Burkina Faso, Côte d'Ivoire and Togo. Prices in FCFA, QR code, no app to install. Restaurants: free until March 31, 2027, then Essentiel 2,000, Choice 4,000, Premium 7,000 FCFA/month."),
+        `<div class="row-gap"><button class="btn" data-legal="terms">${t("terms")}</button>
+         <button class="btn" data-legal="privacy">${t("privacy")}</button></div>`]
+    };
+    const page = pages[kind] || pages.info;
+    body = `<h2>${page[0]} ${page[1]}</h2><p class="acc-info-text">${page[2]}</p>${page[3] || ""}`;
+  }
+  $("#legalSheet").dataset.kind = kind;
+  $("#legalSheet").innerHTML = `<button class="sheet-close" data-close aria-label="×">×</button>` + body;
+  $("#legalModal").hidden = false;
+  const addressForm = $("#addressForm");
+  if (addressForm) addressForm.onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(addressForm);
+    state.addresses = state.addresses || [];
+    state.addresses.unshift({ label: String(f.get("label") || "").trim(),
+      text: String(f.get("text") || "").trim() });
+    saveJSON("zangora_addresses", state.addresses.slice(0, 10));
+    toast(L("Adresse enregistrée", "Address saved"));
+    openInfoSheet("addresses");
+  };
+  const suggestionForm = $("#suggestionForm");
+  if (suggestionForm) suggestionForm.onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(suggestionForm);
+    const list = loadJSON("zangora_suggestions", []);
+    list.unshift({ text: String(f.get("text") || "").trim(), at: new Date().toISOString() });
+    saveJSON("zangora_suggestions", list.slice(0, 20));
+    $("#legalModal").hidden = true;
+    toast(L("Suggestion gardée, merci !", "Suggestion saved, thank you!"));
+  };
+  const settingsLang = $("#settingsLang");
+  if (settingsLang) settingsLang.onclick = () => {
+    toggleLang(); updateRotatingText(true); updateSearchPlaceholder(true);
+    openInfoSheet("settings");
+  };
+  const settingsLogin = $("#settingsLogin");
+  if (settingsLogin) settingsLogin.onclick = () => { $("#legalModal").hidden = true; openAuth("login"); };
+  const settingsLogout = $("#settingsLogout");
+  if (settingsLogout) settingsLogout.onclick = async () => {
+    if (sb) await sb.auth.signOut();
+    state.user = null; state.myRestaurant = null; state.myDishes = [];
+    $("#legalModal").hidden = true;
+    renderAccount(); renderHome(); toast(t("logout"));
+  };
+}
+
+/* ---------- Assistant « Questions et réponses » ----------
+   Muse ne peut pas être appelé gratuitement depuis le site public :
+   il faudrait une clé API payante, gardée côté serveur. En attendant,
+   cet assistant local et gratuit répond avec les vraies données du site.
+   Branchement futur : remplacer le corps de askAssistant() par un appel
+   à une fonction serveur (ex. Supabase Edge Function) qui garde la clé.
+   Jamais de clé API dans le navigateur. */
+const ASSISTANT_QUESTIONS = {
+  fr: ["Quels plats sont en promo ?", "Quels restaurants sont ouverts ?",
+       "Comment commander ?", "Comment créer mon restaurant ?",
+       "C'est gratuit jusqu'à quand ?", "Comment scanner le QR code ?",
+       "Livraison ou retrait ?", "Les coupons, ça marche ?"],
+  en: ["Which dishes are on offer?", "Which restaurants are open?",
+       "How do I order?", "How do I create my restaurant?",
+       "Free until when?", "How do I scan the QR code?",
+       "Delivery or pickup?", "Do coupons work?"]
+};
+function assistantDishLine(d) {
+  const r = restaurantById(d.restaurant_id);
+  const pct = promoPct(d);
+  return `• ${d.name} — ${fcfa(d.price)}${pct ? ` (-${pct}%)` : ""}` +
+    (r ? ` ${homeText("chez", "at")} ${r.name}` : "");
+}
+function assistantRestLine(r) {
+  const rating = ratingOf(r.id);
+  return `• ${r.name} — ${[r.quartier, r.city].filter(Boolean).join(", ")} · ${openStatus(r).label}` +
+    (rating ? ` · ★ ${rating.avg} (${rating.count})` : "") +
+    (r.delivery_enabled ? ` · ${homeText("livraison", "delivery")} ${r.delivery_fee ? fcfa(r.delivery_fee) : homeText("gratuite", "free")}` : "");
+}
+function mentionedRestaurant(q) {
+  return state.restaurants.find((r) => norm(r.name) && q.includes(norm(r.name))) ||
+    state.restaurants.find((r) => norm(r.name).split(/\s+/)
+      .filter((w) => w.length > 3).some((w) => q.includes(w)));
+}
+async function askAssistant(question) {
+  const fr = state.lang !== "en";
+  const L = (a, b) => fr ? a : b;
+  const q = " " + norm(question).replace(/['’]/g, " ") + " ";
+  const has = (...words) => words.some((w) => q.includes(w));
+  const btn = (label, action, value) => ({ label, action, value: value || "" });
+  const discoverBtn = btn(L("Découvrir les restaurants", "Discover restaurants"), "boutique");
+  const createBtn = btn(L("Créer mon restaurant gratuitement", "Create my restaurant for free"), "signup");
+  const noData = (what) => ({
+    text: L(`Il n'y a encore ${what} sur Zangora : les premiers restaurants arrivent bientôt. Tu as un restaurant ? Crée ton compte, c'est gratuit jusqu'au ${FREE_UNTIL}.`,
+            `There are no ${what} on Zangora yet: the first restaurants are coming soon. Do you run a restaurant? Create your account, it is free until March 31, 2027.`),
+    buttons: [discoverBtn, createBtn]
+  });
+
+  if (has(" bonjour", " salut", " bonsoir", " hello", " hi ") && q.trim().split(/\s+/).length <= 3) {
+    return { text: L("Bonjour ! Je suis l'assistant Zangora. Demande-moi un plat, une promo, un restaurant ouvert, ou comment commander.",
+                     "Hello! I am the Zangora assistant. Ask me for a dish, a deal, an open restaurant, or how to order."),
+             buttons: [] };
+  }
+  if (has("merci", "thank")) {
+    return { text: L("Avec plaisir ! Autre chose sur un plat, un restaurant ou une commande ?",
+                     "You are welcome! Anything else about a dish, a restaurant or an order?"), buttons: [] };
+  }
+  if (has("coupon", "bonus", "code promo", "reduction code")) {
+    return { text: L("Les coupons et bonus arrivent bientôt sur Zangora. Un code devra se gagner, il ne sera pas donné à tout le monde. Pour le moment, les vraies promotions sont les prix barrés décidés par chaque restaurant.",
+                     "Coupons and bonuses are coming soon on Zangora. A code will have to be earned, not given to everyone. For now, real promotions are the crossed-out prices set by each restaurant."),
+             buttons: [btn(L("Voir les promos", "See deals"), "promo")] };
+  }
+  if (has("gratuit", "free until", "essentiel", "choice", "premium", "abonnement", "subscription") &&
+      !has("plat", "dish", "poulet", "riz", "poisson", "burger", "pizza")) {
+    return { text: L(`Pour les restaurants, l'offre Essentiel est gratuite jusqu'au ${FREE_UNTIL} : menu numérique, QR code et 20 plats. Après : Essentiel 2 000, Choice 4 000 et Premium 7 000 FCFA/mois. Petit budget, petit accès ; gros budget, gros accès. Pour les clients, commander est sans compte et tu paies directement le restaurant.`,
+                     `For restaurants, the Essentiel plan is free until March 31, 2027: digital menu, QR code and 20 dishes. After that: Essentiel 2,000, Choice 4,000 and Premium 7,000 FCFA/month. Small budget, small access; big budget, big access. For customers, ordering needs no account and you pay the restaurant directly.`),
+             buttons: [createBtn] };
+  }
+  if (has("creer mon restaurant", "creer un restaurant", "create my restaurant", "create a restaurant",
+          "inscription restaurant", "devenir restaurant", "ouvrir mon restaurant", "je suis un restaurant",
+          "publier mes plats", "publish my dishes", "ajouter un plat", "add a dish")) {
+    return { text: L(`C'est simple et gratuit jusqu'au ${FREE_UNTIL} : Compte → « Je suis un restaurant », connecte-toi avec Google ou ton email, remplis les informations de ton restaurant, publie tes plats avec photos et prix dans « Mes plats publiés », puis affiche ton QR code. Les clients scannent, voient ton menu et commandent sans application.`,
+                     `It is simple and free until March 31, 2027: Account → “I run a restaurant”, sign in with Google or your email, fill in your restaurant details, publish your dishes with photos and prices in “My published dishes”, then display your QR code. Customers scan, see your menu and order with no app.`),
+             buttons: [createBtn] };
+  }
+  if (has("scanner", "scan", "qr code", "qr")) {
+    return { text: L("Appuie sur le grand bouton vert Scanner en bas, autorise la caméra et vise le QR code affiché dans le restaurant : son menu s'ouvre aussitôt. Sans caméra, tu peux aussi chercher le restaurant par son nom juste en dessous.",
+                     "Tap the big green Scan button at the bottom, allow the camera and point at the QR code shown in the restaurant: its menu opens right away. Without a camera, you can also search for the restaurant by name just below."),
+             buttons: [btn(L("Ouvrir le scanner", "Open the scanner"), "scan")] };
+  }
+  if (has("suivi", "suivre", "track", "code de commande", "ma commande", "my order", "commande est ou")) {
+    return { text: L("Après ta commande, garde ton code ZG-XXXX. Dans Compte → Mes commandes, tu vois l'avancement : nouvelle, acceptée, en préparation, prête, terminée. Tu peux aussi retrouver une commande avec ton code et ton numéro WhatsApp.",
+                     "After ordering, keep your ZG-XXXX code. In Account → My orders, you see the progress: new, accepted, being prepared, ready, completed. You can also find an order with your code and WhatsApp number."),
+             buttons: [btn(t("myOrders"), "orders")] };
+  }
+  if (has("payer", "paiement", "pay", "payment", "especes", "cash", "carte bancaire", "mobile money")) {
+    return { text: L("Tu paies directement le restaurant, en espèces au retrait ou à la réception de ta livraison. Zangora ne touche pas l'argent de ta commande et ne demande jamais ta carte bancaire.",
+                     "You pay the restaurant directly, in cash on pickup or when your delivery arrives. Zangora never touches your order money and never asks for your bank card."),
+             buttons: [] };
+  }
+  if (has("comment commander", "how do i order", "how to order", "passer une commande", "commander sans compte")) {
+    return { text: L("Choisis un plat sur l'accueil ou dans Boutique, appuie sur + pour l'ajouter au panier, puis valide avec ton nom et ton numéro WhatsApp. Aucun compte n'est nécessaire. Tu paies directement le restaurant, en retrait ou à la livraison, et tu suis ta commande avec ton code ZG-XXXX.",
+                     "Pick a dish on the home page or in Shop, tap + to add it to the cart, then confirm with your name and WhatsApp number. No account is needed. You pay the restaurant directly, on pickup or delivery, and track your order with your ZG-XXXX code."),
+             buttons: [discoverBtn, btn(t("cart"), "cart")] };
+  }
+  if (has("support", "contact", "service client", "customer service", "parler a quelqu", "aide humaine")) {
+    return { text: L("Le support WhatsApp de Zangora arrive bientôt. En attendant, je peux t'aider ici sur les plats, les restaurants et les commandes, et chaque restaurant peut être appelé ou joint sur WhatsApp depuis sa boutique.",
+                     "Zangora WhatsApp support is coming soon. Meanwhile, I can help here with dishes, restaurants and orders, and every restaurant can be called or messaged on WhatsApp from its shop."),
+             buttons: [discoverBtn] };
+  }
+  if (has("langue", "language", "anglais", "english", "francais", "french")) {
+    return { text: L("Appuie sur le bouton globe FR/EN en haut de l'écran ou dans ton compte. Le français est la langue par défaut, l'anglais est disponible. Les prix restent en FCFA.",
+                     "Tap the FR/EN globe button at the top of the screen or in your account. French is the default language, English is available. Prices stay in FCFA."),
+             buttons: [btn(t("account"), "account")] };
+  }
+  if (has("favori", "favourite", "favorite")) {
+    const favs = (state.favorites || []).map(dishById).filter(Boolean);
+    return { text: favs.length
+        ? L("Tes plats favoris :\n", "Your favourite dishes:\n") + favs.slice(0, 6).map(assistantDishLine).join("\n")
+        : L("Tu n'as pas encore de plat favori. Appuie sur le cœur ♡ d'un plat pour le garder dans Compte → Liste de favoris.",
+            "You have no favourite dish yet. Tap the heart ♡ on a dish to keep it in Account → Favourites."),
+      buttons: [btn(t("account"), "account")] };
+  }
+  if (has("adresse", "address", "addresses")) {
+    return { text: L("Tes adresses se gardent dans Compte → Mes adresses, sur ce téléphone, pour aller plus vite à la commande.",
+                     "Your addresses are kept in Account → My addresses, on this phone, to order faster."),
+             buttons: [btn(t("account"), "account")] };
+  }
+  if (has("compte", "connexion", "connecter", "google", "inscription", "sign in", "log in", "sign up", "account")) {
+    return { text: L("Les clients commandent sans compte. Le compte sert surtout aux restaurants : Compte → « Je suis un restaurant », avec Google ou un email. Ne donne jamais ton mot de passe Google à quelqu'un : la connexion se fait sur la page officielle de Google.",
+                     "Customers order with no account. The account is mainly for restaurants: Account → “I run a restaurant”, with Google or an email. Never give your Google password to anyone: sign-in happens on Google's official page."),
+             buttons: [btn(t("account"), "account"), createBtn] };
+  }
+
+  const mentioned = mentionedRestaurant(q);
+  if (mentioned && has("horaire", "ouvert", "ferme", "hours", "open", "close", "quand")) {
+    const status = openStatus(mentioned);
+    return { text: `${mentioned.name} (${[mentioned.quartier, mentioned.city].filter(Boolean).join(", ")}) : ${status.label}.` +
+        (mentioned.delivery_enabled
+          ? L(` Livraison ${mentioned.delivery_fee ? fcfa(mentioned.delivery_fee) : "gratuite"}.`,
+              ` Delivery ${mentioned.delivery_fee ? fcfa(mentioned.delivery_fee) : "free"}.`)
+          : L(" Retrait seulement pour le moment.", " Pickup only for now.")),
+      buttons: [btn(L("Voir la boutique", "See the shop"), "shop", mentioned.id)] };
+  }
+  if (mentioned && has("menu", "carte", "plats", "dishes", "manger", "eat")) {
+    const dishes = state.dishes.filter((d) => d.restaurant_id === mentioned.id);
+    if (!dishes.length) return { text: L(`${mentioned.name} n'a pas encore publié de plat. Reviens bientôt, ou découvre les autres restaurants.`,
+                                          `${mentioned.name} has not published any dish yet. Come back soon, or discover other restaurants.`),
+                                  buttons: [btn(L("Voir la boutique", "See the shop"), "shop", mentioned.id), discoverBtn] };
+    return { text: L(`Au menu chez ${mentioned.name} :\n`, `On the menu at ${mentioned.name}:\n`) +
+              dishes.slice(0, 8).map(assistantDishLine).join("\n"),
+             buttons: [btn(L("Voir la boutique", "See the shop"), "shop", mentioned.id)] };
+  }
+
+  if (has("promo", "promotion", "offre", "deal", "reduction", "solde", "flash", "moins cher", "cheapest", "petit prix")) {
+    const promos = state.dishes.filter((d) => promoPct(d) > 0 && restaurantById(d.restaurant_id))
+      .sort((a, b) => promoPct(b) - promoPct(a));
+    if (has("moins cher", "cheapest", "petit prix") && state.dishes.length) {
+      const cheap = state.dishes.filter((d) => restaurantById(d.restaurant_id))
+        .slice().sort((a, b) => a.price - b.price).slice(0, 6);
+      return { text: L("Les plats les moins chers en ce moment :\n", "The cheapest dishes right now:\n") +
+                cheap.map(assistantDishLine).join("\n"),
+               buttons: [btn(L("Voir les plats", "See dishes"), "home")] };
+    }
+    if (!promos.length) return { text: L("Aucune promotion en ce moment : les prix barrés apparaîtront ici dès qu'un restaurant baisse vraiment un prix. Les coupons arrivent bientôt, à gagner.",
+                                          "No promotion right now: crossed-out prices will appear here as soon as a restaurant really lowers a price. Coupons are coming soon, to be earned."),
+                                  buttons: [discoverBtn] };
+    return { text: L("Les plats en promo en ce moment :\n", "Dishes on offer right now:\n") +
+              promos.slice(0, 6).map(assistantDishLine).join("\n"),
+             buttons: [btn(L("Voir les promos", "See deals"), "promo")] };
+  }
+  if (has("meilleur", "best", "note", "populaire", "popular", "top")) {
+    const rated = state.dishes.filter((d) => restaurantById(d.restaurant_id) && dishRating(d))
+      .sort((a, b) => Number(dishRating(b).avg) - Number(dishRating(a).avg)).slice(0, 6);
+    if (!rated.length) return noData(L("de plat noté", "rated dishes"));
+    return { text: L("Les plats les mieux notés par les clients :\n", "The highest-rated dishes:\n") +
+              rated.map((d) => assistantDishLine(d) + ` · ★ ${dishRating(d).avg}`).join("\n"),
+             buttons: [btn(L("Voir les plats", "See dishes"), "home")] };
+  }
+  if (has("livraison ou retrait", "retrait ou livraison", "delivery or pickup", "pickup or delivery")) {
+    return { text: L("Les deux sont possibles selon le restaurant : en haut de l'accueil, choisis Retrait ou Livraison. En livraison, les frais sont fixés par le restaurant et affichés avant de commander. Tu paies directement le restaurant, à la réception.",
+                     "Both are possible depending on the restaurant: at the top of the home page, choose Pickup or Delivery. Delivery fees are set by the restaurant and shown before ordering. You pay the restaurant directly, on receipt."),
+             buttons: [discoverBtn] };
+  }
+  if (has("livraison", "delivery", "livrer", "deliver") && has("restaurant", "qui", "which", "ou")) {
+    const delivering = state.restaurants.filter((r) => r.delivery_enabled);
+    if (!delivering.length) return { text: L("Aucun restaurant ne propose encore la livraison sur Zangora. Le retrait reste possible dès qu'un restaurant publie ses plats.",
+                                              "No restaurant offers delivery on Zangora yet. Pickup will be possible as soon as a restaurant publishes its dishes."),
+                                      buttons: [discoverBtn] };
+    return { text: L("Ces restaurants livrent :\n", "These restaurants deliver:\n") +
+              delivering.slice(0, 6).map(assistantRestLine).join("\n"),
+             buttons: [discoverBtn] };
+  }
+  if (has("ouvert", "open now", "open restaurants", "restaurants ouverts")) {
+    const open = state.restaurants.filter((r) => openStatus(r).open);
+    if (!state.restaurants.length) return noData(L("de restaurant", "restaurants"));
+    if (!open.length) return { text: L("Aucun restaurant n'est ouvert en ce moment. Leurs horaires sont affichés sur chaque boutique.",
+                                        "No restaurant is open right now. Opening hours are shown on each shop."),
+                                buttons: [discoverBtn] };
+    return { text: L("Restaurants ouverts en ce moment :\n", "Restaurants open right now:\n") +
+              open.slice(0, 6).map(assistantRestLine).join("\n"),
+             buttons: [discoverBtn] };
+  }
+
+  /* Recherche libre dans les vrais plats et restaurants. */
+  const stop = new Set(["je", "tu", "il", "elle", "nous", "vous", "veux", "veut", "cherche", "chercher",
+    "trouver", "quel", "quels", "quelle", "quelles", "les", "des", "une", "un", "du", "de", "la", "le",
+    "au", "aux", "en", "a", "et", "ou", "pour", "avec", "sans", "sur", "dans", "chez", "est", "sont",
+    "the", "a", "an", "i", "want", "looking", "for", "which", "what", "where", "near", "me", "please",
+    "plat", "plats", "dish", "dishes", "restaurant", "restaurants", "manger", "eat", "food", "menu"]);
+  const words = q.trim().split(/\s+/).filter((w) => w.length > 2 && !stop.has(w));
+  const priceMatch = norm(question).match(/(?:moins de|under|max|maximum)\s*([\d\s.]+)/);
+  const maxPrice = priceMatch ? Number(priceMatch[1].replace(/[^\d]/g, "")) : null;
+  const categoryHit = Object.keys(HOME_CATEGORY_WORDS).find((cat) =>
+    q.includes(norm(cat)) || HOME_CATEGORY_WORDS[cat].some((w) => q.includes(norm(w))));
+  const placeHit = [...new Set(state.restaurants.flatMap((r) => [r.city, r.quartier]).filter(Boolean))]
+    .find((place) => q.includes(norm(place)));
+  const priceWords = new Set(["moins", "under", "max", "maximum", "fcfa", "francs"]);
+  const foodWords = words.filter((w) => !priceWords.has(w) && !/^\d+$/.test(w) &&
+    !(placeHit && norm(placeHit).split(/\s+/).includes(w)));
+  const dishHits = state.dishes.filter((d) => {
+    const r = restaurantById(d.restaurant_id);
+    if (!r) return false;
+    if (maxPrice && d.price > maxPrice) return false;
+    if (placeHit && norm(r.city) !== norm(placeHit) && norm(r.quartier) !== norm(placeHit)) return false;
+    if (categoryHit && dishMatchesHomeCategory(d, categoryHit)) return true;
+    if (maxPrice && !foodWords.length && !categoryHit) return true;
+    const tokens = norm(`${d.name} ${d.category || ""} ${d.description || ""}`)
+      .split(/[^a-z0-9]+/).filter(Boolean);
+    return foodWords.length && foodWords.some((w) =>
+      tokens.some((tok) => tok === w || (w.length >= 4 && tok.startsWith(w))));
+  }).sort((a, b) => promoPct(b) - promoPct(a) || a.price - b.price);
+  if (dishHits.length) {
+    return { text: L("Voici ce que j'ai trouvé pour toi :\n", "Here is what I found for you:\n") +
+              dishHits.slice(0, 6).map(assistantDishLine).join("\n") +
+              L("\nAppuie sur un plat sur l'accueil pour l'ajouter au panier.",
+                "\nTap a dish on the home page to add it to your cart."),
+             buttons: dishHits.slice(0, 3).map((d) => btn(d.name, "dish", d.id)) };
+  }
+  const restHits = state.restaurants.filter((r) => {
+    if (placeHit && norm(r.city) !== norm(placeHit) && norm(r.quartier) !== norm(placeHit)) return false;
+    const hay = norm(`${r.name} ${r.quartier || ""} ${r.city} ${r.country || ""} ${r.description || ""}`);
+    return placeHit || (words.length && words.some((w) => hay.includes(w)));
+  });
+  if (restHits.length && (placeHit || has("restaurant", "maquis", "boutique", "shop"))) {
+    return { text: L("Voici les restaurants trouvés :\n", "Here are the restaurants found:\n") +
+              restHits.slice(0, 6).map(assistantRestLine).join("\n"),
+             buttons: restHits.slice(0, 3).map((r) => btn(r.name, "shop", r.id)) };
+  }
+  if (has("restaurant", "maquis", "boutique")) {
+    if (!state.restaurants.length) return noData(L("de restaurant", "restaurants"));
+    return { text: L("Les restaurants sur Zangora :\n", "Restaurants on Zangora:\n") +
+              state.restaurants.slice(0, 6).map(assistantRestLine).join("\n"),
+             buttons: [discoverBtn] };
+  }
+  if (has("plat", "dish", "manger", "eat", "menu", "faim", "hungry", "commander", "order")) {
+    if (!state.dishes.length) return noData(L("de plat publié", "published dishes"));
+    return { text: L("Voici des plats publiés par les restaurants :\n", "Here are dishes published by restaurants:\n") +
+              state.dishes.slice(0, 6).map(assistantDishLine).join("\n"),
+             buttons: [btn(L("Voir les plats", "See dishes"), "home")] };
+  }
+  return { text: L("Je réponds seulement sur les repas, les restaurants, les commandes et Zangora. Essaie par exemple : « Quels plats sont en promo ? » ou « Quels restaurants sont ouverts ? »",
+                   "I only answer about meals, restaurants, orders and Zangora. Try for example: “Which dishes are on offer?” or “Which restaurants are open?”"),
+           buttons: [] };
+}
+
+function renderAssistant() {
+  const fr = state.lang !== "en";
+  const box = $("#assistantMessages");
+  if (!box) return;
+  $("#assistantTitle").textContent = fr ? "Questions et réponses" : "Questions and answers";
+  $("#assistantSub").textContent = fr
+    ? "Assistant Zangora · repas, restaurants et commandes"
+    : "Zangora assistant · meals, restaurants and orders";
+  $("#assistantInput").placeholder = fr
+    ? "Ex. un poulet braisé en promo ?" : "E.g. grilled chicken on offer?";
+  $("#assistantSend").textContent = fr ? "Envoyer" : "Send";
+  $("#assistantChips").innerHTML = (ASSISTANT_QUESTIONS[state.lang] || ASSISTANT_QUESTIONS.fr)
+    .map((q) => `<button type="button" data-assistant-q="${esc(q)}">${esc(q)}</button>`).join("");
+  box.innerHTML = (state.assistantMessages || []).map((m) => `
+    <div class="assistant-msg ${m.from}">
+      <div class="assistant-bubble">${esc(m.text).replace(/\n/g, "<br>")}</div>
+      ${m.buttons && m.buttons.length ? `<div class="assistant-actions">${
+        m.buttons.map((b) => `<button type="button" data-assistant-action="${esc(b.action)}"
+          data-assistant-value="${esc(b.value || "")}">${esc(b.label)}</button>`).join("")}</div>` : ""}
+    </div>`).join("");
+  box.scrollTop = box.scrollHeight;
+}
+function openAssistant() {
+  const fr = state.lang !== "en";
+  if (!state.assistantMessages || !state.assistantMessages.length) {
+    state.assistantMessages = [{ from: "bot", buttons: [],
+      text: fr ? "Bonjour ! Je suis l'assistant Zangora. Demande-moi un plat, une promo, un restaurant ouvert, ou comment commander et créer ton restaurant."
+               : "Hello! I am the Zangora assistant. Ask me for a dish, a deal, an open restaurant, or how to order and create your restaurant." }];
+  }
+  $("#legalModal").hidden = true;
+  $("#assistantModal").hidden = false;
+  document.body.classList.add("assistant-locked");
+  renderAssistant();
+  setTimeout(() => { const input = $("#assistantInput"); if (input) input.focus(); }, 250);
+}
+function closeAssistant() {
+  $("#assistantModal").hidden = true;
+  document.body.classList.remove("assistant-locked");
+}
+async function sendAssistant(text) {
+  const clean = String(text || "").trim().slice(0, 300);
+  if (!clean) return;
+  state.assistantMessages = state.assistantMessages || [];
+  state.assistantMessages.push({ from: "user", text: clean, buttons: [] });
+  state.assistantMessages.push({ from: "bot", text: "…", buttons: [], typing: true });
+  renderAssistant();
+  const answer = await askAssistant(clean);
+  state.assistantMessages = state.assistantMessages.filter((m) => !m.typing);
+  state.assistantMessages.push({ from: "bot", text: answer.text, buttons: answer.buttons || [] });
+  state.assistantMessages = state.assistantMessages.slice(-40);
+  renderAssistant();
+}
+function initAssistant() {
+  const form = $("#assistantForm");
+  if (!form || form.dataset.ready) return;
+  form.dataset.ready = "1";
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const input = $("#assistantInput");
+    const value = input.value;
+    input.value = "";
+    sendAssistant(value);
+  };
+  $("#assistantClose").onclick = closeAssistant;
+  $("#assistantFab").onclick = openAssistant;
+  $("#assistantModal").addEventListener("click", (e) => {
+    if (e.target === $("#assistantModal")) closeAssistant();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("#assistantModal").hidden) closeAssistant();
+  });
 }
 
 /* ---------- Espace restaurant (accordéon, en ordre) ---------- */
@@ -2725,7 +3433,8 @@ function openLegal(kind) {
       ${(FAQ[state.lang] || FAQ.fr).map(([q, a]) => `<div class="faq-item">
         <button>${esc(q)}<span>⌄</span></button>
         <div class="faq-a" hidden>${esc(a)}</div></div>`).join("")}
-      <p class="muted" style="margin-top:14px">${fr ? "Support bientôt disponible." : "Support coming soon."}</p>`;
+      <button class="btn primary full" data-open-assistant style="margin-top:14px">💬 ${fr ? "Poser une question à l'assistant" : "Ask the assistant"}</button>
+      <p class="muted" style="margin-top:10px">${fr ? "Support bientôt disponible." : "Support coming soon."}</p>`;
   } else if (kind === "terms") {
     body = fr ? `<div class="legal-text"><h2>Conditions d'utilisation</h2>
       <p>Zangora met en relation les clients et les restaurants du Burkina Faso, de Côte d'Ivoire et du Togo. Le client consulte le menu, commande en retrait ou en livraison, et paie directement le restaurant. Zangora ne vend pas de repas et ne touche pas l'argent des commandes.</p>
@@ -2828,6 +3537,9 @@ function applyLang() {
   if (!$("#view-orders").hidden) renderOrders();
   renderScannerText();
   if (state.scanOpen) renderScannerList();
+  const fab = $("#assistantFab");
+  if (fab) fab.innerHTML = "💬 Questions";
+  if (!$("#assistantModal").hidden) renderAssistant();
 }
 function toggleLang() {
   state.lang = state.lang === "fr" ? "en" : "fr";
@@ -2899,7 +3611,7 @@ function init() {
 
   $("#brandHome").onclick = () => { showView("home"); window.scrollTo({ top: 0, behavior: "smooth" }); };
   $("#langBtn").onclick = () => { toggleLang(); updateRotatingText(true); updateSearchPlaceholder(true); };
-  $("#helpBtn").onclick = () => openLegal("help");
+  $("#helpBtn").onclick = () => openAssistant();
   $("#refreshBtn").onclick = loadData;
   $("#searchCamera").onclick = openScanner;
   $("#topCart").onclick = () => showView("cart");
@@ -3003,6 +3715,7 @@ function init() {
   $$("#bottomNav .nav-btn").forEach((b) =>
     b.onclick = () => showView(b.dataset.nav));
   initScanner();
+  initAssistant();
 
   document.addEventListener("click", (e) => {
     const close = e.target.closest("[data-close]");
@@ -3153,9 +3866,51 @@ function init() {
       }
       return;
     }
+    const favDish = e.target.closest("[data-fav-dish]");
+    if (favDish) { e.stopPropagation(); toggleFavDish(favDish.dataset.favDish); return; }
+    const followRest = e.target.closest("[data-follow-rest]");
+    if (followRest) { toggleFollowRestaurant(followRest.dataset.followRest); return; }
+    const orderFilterBtn = e.target.closest("[data-order-filter]");
+    if (orderFilterBtn) { openOrdersFiltered(orderFilterBtn.dataset.orderFilter); return; }
+    const infoBtn = e.target.closest("[data-info]");
+    if (infoBtn) { openInfoSheet(infoBtn.dataset.info); return; }
+    const infoGo = e.target.closest("[data-info-go]");
+    if (infoGo) { $("#legalModal").hidden = true; showView(infoGo.dataset.infoGo); return; }
+    const addressDelete = e.target.closest("[data-address-delete]");
+    if (addressDelete) {
+      state.addresses.splice(Number(addressDelete.dataset.addressDelete), 1);
+      saveJSON("zangora_addresses", state.addresses);
+      openInfoSheet("addresses"); return;
+    }
+    const assistantOpen = e.target.closest("[data-open-assistant]");
+    if (assistantOpen) { openAssistant(); return; }
+    const assistantQ = e.target.closest("[data-assistant-q]");
+    if (assistantQ) { sendAssistant(assistantQ.dataset.assistantQ); return; }
+    const assistantAction = e.target.closest("[data-assistant-action]");
+    if (assistantAction) {
+      const action = assistantAction.dataset.assistantAction;
+      const value = assistantAction.dataset.assistantValue;
+      closeAssistant();
+      if (action === "dish") openDish(value);
+      else if (action === "shop") openShop(value);
+      else if (action === "scan") openScanner();
+      else if (action === "signup") {
+        if (state.myRestaurant) showView("restaurant");
+        else if (state.user) afterAuth();
+        else openAuth("signup");
+      }
+      else if (action === "promo") {
+        state.onlyPromo = true; state.homeTab = "flash";
+        showView("home"); renderHome(); scrollHomeTo("flash");
+      }
+      else showView(action);
+      return;
+    }
     const photoPlus = e.target.closest('[data-action="profile-photo"]');
-    if (photoPlus && $("#view-account").hidden === false && state.myRestaurant) {
-      showView("restaurant");
+    if (photoPlus && !$("#view-account").hidden) {
+      if (state.myRestaurant) showView("restaurant");
+      else if (state.user) afterAuth();
+      else openAuth("signup");
     }
   });
   $$(".modal").forEach((m) => m.addEventListener("click", (e) => {

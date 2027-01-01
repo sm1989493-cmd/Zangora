@@ -228,6 +228,30 @@
   </div>
 </div>
 
+<!-- ASSISTANT QUESTIONS ET RÉPONSES -->
+<button id="assistantFab" class="assistant-fab" type="button" aria-haspopup="dialog"
+  aria-controls="assistantModal">💬 Questions</button>
+<div id="assistantModal" class="assistant-modal" hidden role="dialog" aria-modal="true"
+  aria-labelledby="assistantTitle">
+  <div class="assistant-sheet">
+    <div class="assistant-head">
+      <span class="assistant-head-icon" aria-hidden="true">💬</span>
+      <div class="assistant-head-copy">
+        <h2 id="assistantTitle">Questions et réponses</h2>
+        <p id="assistantSub">Assistant Zangora · repas, restaurants et commandes</p>
+      </div>
+      <button class="assistant-close" id="assistantClose" type="button" aria-label="Fermer">×</button>
+    </div>
+    <div class="assistant-messages" id="assistantMessages" aria-live="polite"></div>
+    <div class="assistant-chips" id="assistantChips"></div>
+    <form class="assistant-form" id="assistantForm">
+      <input id="assistantInput" type="text" autocomplete="off" enterkeyhint="send" maxlength="300"
+        placeholder="Ex. un poulet braisé en promo ?" aria-label="Ta question">
+      <button id="assistantSend" type="submit">Envoyer</button>
+    </form>
+  </div>
+</div>
+
 <!-- FICHE PLAT -->
 <div id="dishModal" class="modal" hidden>
   <div class="modal-sheet" id="dishSheet"></div>
