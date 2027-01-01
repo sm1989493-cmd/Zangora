@@ -1361,3 +1361,81 @@ body.quartier-locked{overflow:hidden}
   .form-error{color:#9c2b12}
   .settings-email-value,.email-kv-value{color:#262626}
 }
+
+/* ===== Correction boutique : plats toujours visibles + boutons actifs =====
+   Cause du bug : .reveal-card démarrait à opacity:0 et attendait un
+   IntersectionObserver que l'écran boutique d'un restaurant n'appelait
+   jamais. Les cartes existaient (cliquables) mais invisibles.
+   Règle désormais : visible immédiatement, animation de position seulement. */
+.reveal,.reveal-card{opacity:1!important;transform:none;
+  animation:revealSlide .35s ease}
+@keyframes revealSlide{from{transform:translateY(8px)}to{transform:none}}
+.reveal.in,.reveal-card.in{opacity:1!important;transform:none}
+@media (prefers-reduced-motion:reduce){.reveal,.reveal-card{animation:none}}
+.dish-card,.featured-card,.restaurant-card,.boutique-card{background:#fff;color:#262626;
+  border:1px solid #f0e6dc}
+.dish-name,.dish-rest,.dish-meta,.boutique-name,.boutique-place{color:#262626}
+.dish-rest,.dish-meta,.boutique-place{color:#6f6f6f}
+.dish-card .price{color:#262626}
+/* Repli photo : dégradé + icône + initiale derrière chaque photo */
+.photo-fallback-wrap{position:relative;display:block;width:100%;height:100%}
+.photo-fallback{display:flex!important;align-items:center;justify-content:center;gap:6px;
+  background:linear-gradient(135deg,#ffe9d9,#ffd0ae 55%,#ffb37e)!important;color:#b33a12;
+  font-weight:700}
+.photo-fallback-icon{font-size:34px;line-height:1}
+.photo-fallback-initial{font-size:30px;line-height:1}
+.photo-over-fallback{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.dish-photo-wrap .photo-fallback-wrap{aspect-ratio:1/1}
+.dish-photo-wrap .photo-fallback{position:absolute;inset:0;width:100%;height:100%}
+.cart-reco-card .photo-fallback-wrap{aspect-ratio:1/1}
+.boutique-photo-wrap .photo-fallback-wrap{height:100%}
+.boutique-photo-wrap .photo-fallback{position:absolute;inset:0;width:100%;height:100%}
+.avatar{position:relative}
+.avatar img{position:absolute;inset:0}
+/* Boutique restaurant : couverture, horaires, galerie, catégories */
+.shop-cover{position:relative;display:block;width:100%;height:190px;border-radius:20px;
+  overflow:hidden;padding:0;margin-bottom:12px;background:linear-gradient(135deg,#ffe9d9,#ffb37e);
+  text-align:left}
+.shop-cover .photo-fallback-wrap{height:100%}
+.shop-cover-photo{width:100%;height:100%;object-fit:cover;display:block}
+.shop-cover .photo-fallback{position:absolute;inset:0}
+.shop-cover-hint{position:absolute;right:10px;bottom:10px;z-index:2;background:rgba(20,20,20,.72);
+  color:#fff;font-size:12px;font-weight:600;padding:6px 10px;border-radius:999px}
+.shop-cover-status{position:absolute;left:10px;bottom:10px;z-index:2;background:rgba(255,255,255,.94);
+  font-size:12px;font-weight:700;padding:6px 10px;border-radius:999px}
+.shop-cover-status.is-open{color:var(--green)} .shop-cover-status.is-closed{color:var(--red)}
+.shop-profile{margin-top:0}
+.shop-avatar-btn{padding:0;background:none;flex:none}
+.shop-hours-btn{display:inline-flex;align-items:center;gap:4px;margin-top:6px;padding:7px 11px;
+  border-radius:999px;background:#fff4e8;color:#8a4b00;font-size:12.5px;font-weight:650;text-align:left}
+.shop-hours-btn:active{transform:scale(.98)}
+.shop-rating-btn{color:var(--orange);font-weight:650;padding:2px 0;text-align:left}
+.shop-actions{flex-wrap:wrap}
+.shop-cat-row{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:2px 0 12px}
+.shop-cat-row::-webkit-scrollbar{display:none}
+.shop-hours-card{display:block;width:100%;text-align:left;color:#262626;cursor:pointer}
+.shop-hours-card:active{transform:scale(.99)}
+.shop-card-head{display:flex;justify-content:space-between;align-items:center;width:100%;
+  font-size:16px;color:#262626;text-align:left;padding:0}
+.shop-reviews-head{margin-bottom:8px}
+.shop-hours-list{margin:12px 0}
+.shop-hours-row.is-today{font-weight:700;color:var(--red)}
+.shop-gallery-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.shop-gallery-item{position:relative;border-radius:16px;overflow:hidden;padding:0;background:#ffe9d9;
+  text-align:left;aspect-ratio:1/1}
+.shop-gallery-item.is-large{grid-column:1/-1;aspect-ratio:4/3}
+.shop-gallery-photo{width:100%;height:100%;object-fit:cover;display:block}
+.shop-gallery-item .photo-fallback{position:absolute;inset:0}
+.shop-gallery-label{position:absolute;left:0;right:0;bottom:0;z-index:2;padding:18px 10px 8px;
+  background:linear-gradient(transparent,rgba(0,0,0,.68));color:#fff;font-size:12.5px;font-weight:600}
+@media (prefers-color-scheme:dark){
+  .dish-card,.featured-card,.restaurant-card,.boutique-card,.shop-hours-card{background:#fff!important;color:#262626!important}
+  .dish-name,.boutique-name,.shop-card-head{color:#262626!important}
+  .dish-rest,.dish-meta,.boutique-place{color:#6f6f6f!important}
+  .shop-hours-btn{background:#fff4e8!important;color:#8a4b00!important}
+}
+.featured-photo-wrap .photo-fallback-wrap{height:112px}
+.featured-photo-wrap .photo-fallback{position:absolute;inset:0;width:100%;height:100%}
+.boutique-photo-wrap .photo-fallback-wrap{height:178px}
+@media(max-width:640px){.boutique-photo-wrap .photo-fallback-wrap{height:158px}}
+.cart-reco-card .photo-fallback-wrap{aspect-ratio:1.18}
