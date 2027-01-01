@@ -30,6 +30,7 @@
       <input id="searchInput" type="search" autocomplete="off">
       <button id="clearSearch" class="clear-btn" hidden aria-label="Effacer">×</button>
     </div>
+    <div id="searchSuggest" class="search-suggest" hidden></div>
   </div>
   <div class="context-row">
     <label class="context-field">
@@ -63,7 +64,24 @@
       <div class="hero-bell" id="heroBell"></div>
     </div>
 
+    <div id="restaurantCta"></div>
+
+    <nav class="quick-row" id="quickRow" aria-label="Raccourcis"></nav>
+
     <nav class="cat-row" id="catRow" aria-label="Catégories"></nav>
+
+    <section id="flashSection" hidden>
+      <div class="section-head flash-head">
+        <h2>⚡ <span data-i18n="flash">Offres flash</span></h2>
+        <span class="countdown" id="flashCountdown"></span>
+      </div>
+      <div id="flashRow" class="flash-row"></div>
+    </section>
+
+    <section id="featuredSection" hidden>
+      <div class="section-head"><h2>⭐ <span data-i18n="featured">Restaurants à la une</span></h2></div>
+      <div id="featuredRow" class="featured-row"></div>
+    </section>
 
     <div class="section-head">
       <h2 data-i18n="restaurants">Restaurants</h2>
@@ -73,6 +91,7 @@
     <div id="restaurantEmpty" class="empty" hidden></div>
 
     <div class="section-head"><h2 data-i18n="dishes">Plats</h2></div>
+    <div class="sort-bar" id="sortBar"></div>
     <div id="dishGrid" class="dish-grid"></div>
     <div id="dishEmpty" class="empty" hidden></div>
 

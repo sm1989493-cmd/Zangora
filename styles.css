@@ -238,3 +238,94 @@ table.admin-table td,table.admin-table th{padding:8px 6px;border-bottom:1px soli
 .stars{color:var(--orange);letter-spacing:2px}
 @media print{body>*{display:none!important}#printArea{display:block!important}}
 #printArea{display:none}
+
+/* ===== Restauration AliExpress (1er janv. 2027) ===== */
+[hidden]{display:none!important}
+body{font-weight:400;background:#f6f6f6}
+h1{font-size:19px;font-weight:600} h2{font-size:16px;font-weight:600}
+.hero{padding:16px;border-radius:18px}
+.hero h1{font-size:19px;line-height:1.25}
+.hero-bell svg{width:58px;height:58px}
+.brand .brand-name{font-size:20px;font-weight:600;animation:brandIn .8s ease}
+.brand .brand-name span{color:var(--orange)}
+@keyframes brandIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+#topbar{padding:7px 12px 9px;box-shadow:0 1px 6px rgba(0,0,0,.04)}
+#topbar.compact{padding-top:6px;padding-bottom:7px}
+#topbar.compact .search-row{margin-top:0}
+.search-row{position:relative}
+.search-box{border-width:1.5px}
+.search-suggest{position:absolute;left:0;right:0;top:calc(100% + 6px);background:#fff;color:#262626;
+  border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 30px rgba(0,0,0,.14);z-index:80;overflow:hidden}
+.search-suggest button{display:flex;gap:10px;align-items:center;width:100%;text-align:left;
+  padding:11px 14px;font-size:14px;border-bottom:1px solid #f5f5f5;background:#fff;color:#262626}
+.search-suggest button:last-child{border-bottom:none}
+.restaurant-cta{margin-top:12px;background:#fff;border:1.5px solid #ffd9c2;border-radius:18px;
+  padding:14px;display:flex;gap:12px;align-items:center;box-shadow:0 1px 4px rgba(0,0,0,.05)}
+.restaurant-cta .cta-icon{width:46px;height:46px;border-radius:14px;background:#fff0e0;flex:none;
+  display:flex;align-items:center;justify-content:center;font-size:24px}
+.restaurant-cta strong{font-size:14.5px;font-weight:600;display:block}
+.restaurant-cta p{font-size:12.5px;color:var(--muted);margin:2px 0 0}
+.restaurant-cta .btn{flex:none;padding:10px 14px;font-size:13.5px}
+.quick-row{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:14px}
+.quick-item{background:#fff;border-radius:16px;padding:10px 2px 8px;display:flex;flex-direction:column;
+  align-items:center;gap:4px;font-size:11.5px;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.04)}
+.quick-item .q-icon{width:38px;height:38px;border-radius:50%;display:flex;align-items:center;
+  justify-content:center;font-size:19px;background:#fff0e0}
+.quick-item:nth-child(2) .q-icon{background:#e2f5ec}
+.quick-item:nth-child(3) .q-icon{background:#ffe7e0}
+.quick-item:nth-child(4) .q-icon{background:#eef2ff}
+.quick-item:nth-child(5) .q-icon{background:#fff7db}
+.cat-chip{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:64px;
+  padding:9px 10px;border-radius:16px;font-size:12px}
+.cat-chip .cat-icon{font-size:21px;line-height:1}
+.flash-head h2{color:var(--red)}
+.countdown{background:var(--ink);color:#fff;font-size:12px;font-weight:600;
+  padding:4px 10px;border-radius:999px;font-variant-numeric:tabular-nums}
+.flash-row,.featured-row{display:flex;gap:12px;overflow-x:auto;padding:2px 2px 8px;scrollbar-width:none}
+.flash-row::-webkit-scrollbar,.featured-row::-webkit-scrollbar{display:none}
+.flash-row .dish-card{flex:0 0 148px}
+.featured-row .restaurant-card{flex:0 0 250px}
+.sort-bar{display:flex;gap:8px;overflow-x:auto;padding:0 2px 12px;scrollbar-width:none;align-items:center}
+.sort-bar::-webkit-scrollbar{display:none}
+.sort-chip{flex:none;padding:7px 13px;border-radius:999px;background:#fff;border:1px solid var(--line);
+  font-size:12.5px;color:var(--ink)}
+.sort-chip.active{background:#fff0e0;border-color:var(--orange);color:#b45a00;font-weight:600}
+.dish-card{position:relative;border-radius:16px}
+.promo-badge{position:absolute;top:8px;left:8px;z-index:2;background:var(--red);color:#fff;
+  font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px}
+.featured-badge{background:linear-gradient(120deg,#f5a623,#ff7a00);color:#fff;font-size:10.5px;
+  font-weight:700;padding:2px 8px;border-radius:999px;margin-left:6px;vertical-align:2px}
+.dish-name{font-size:13.5px;font-weight:400;min-height:36px}
+.dish-meta{font-size:11.5px;color:var(--muted);margin-top:2px}
+.dish-meta .star{color:var(--orange);font-weight:600}
+.price{font-size:15px;font-weight:600}
+.plus-btn{width:28px;height:28px;font-size:17px;flex:none}
+.empty{padding:24px 16px;font-size:14px}
+.empty .btn{margin-top:14px}
+.menu-list{background:#fff;border-radius:18px;margin-top:12px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.05)}
+.menu-row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:14px 16px;
+  font-size:14.5px;border-bottom:1px solid #f5f5f5;background:#fff;color:var(--ink)}
+.menu-row:last-child{border-bottom:none}
+.menu-row .m-icon{width:34px;height:34px;border-radius:10px;background:#fff0e0;flex:none;
+  display:flex;align-items:center;justify-content:center;font-size:17px}
+.menu-row .m-label{flex:1}.menu-row .m-label small{display:block;color:var(--muted);font-size:12px;margin-top:1px}
+.menu-row .m-arrow{color:#c4c4c4;font-size:18px}
+.profile-head h2{font-size:17px;font-weight:600}
+.big-dishes-btn{margin-top:12px;display:flex;gap:10px}
+.big-dishes-btn .btn{flex:1;padding:13px 10px;font-size:14px}
+.lock-note{display:flex;gap:10px;align-items:flex-start;background:#fafafa;border:1px dashed #e3e3e3;
+  border-radius:14px;padding:13px;font-size:13.5px;color:#555}
+.dish-gallery{display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;border-radius:18px}
+.dish-gallery::-webkit-scrollbar{display:none}
+.dish-gallery .dish-hero{flex:0 0 100%}
+.variant-row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.variant-chip{padding:8px 13px;border-radius:999px;border:1px solid var(--line);background:#fff;font-size:13px}
+.variant-chip.selected{border-color:var(--red);background:#fff7f2;color:var(--red);font-weight:600}
+.dish-bottom-bar{position:sticky;bottom:-20px;background:#fff;padding:12px 0 4px;margin-top:16px;
+  display:flex;gap:10px;border-top:1px solid #f2f2f2}
+.dish-bottom-bar .btn{flex:1;padding:13px 8px;font-size:14px}
+@media (prefers-color-scheme:dark){
+  body{background:#f6f6f6;color:#262626}
+  input,select,textarea{background:#fff!important;color:#262626!important;border-color:#ddd}
+  .modal-sheet,.card,.acc,.menu-list,.restaurant-card,.dish-card,.coupon-card,.profile-head{background:#fff;color:#262626}
+}

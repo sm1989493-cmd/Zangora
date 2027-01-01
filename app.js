@@ -17,6 +17,9 @@ const PLANS = {
 };
 const CATEGORIES = ["Tout", "Plats", "Grillades", "Fast-food", "Pizzas",
   "Boissons", "Desserts", "Petit-déjeuner", "Soupe", "Salades"];
+const CATEGORY_ICONS = { "Tout": "🍽️", "Plats": "🍛", "Grillades": "🍗", "Fast-food": "🍔",
+  "Pizzas": "🍕", "Boissons": "🥤", "Desserts": "🍰", "Petit-déjeuner": "☕",
+  "Soupe": "🍲", "Salades": "🥗" };
 const COUNTRIES = [
   { name: "Burkina Faso", code: "+226", tz: "Africa/Ouagadougou" },
   { name: "Côte d'Ivoire", code: "+225", tz: "Africa/Abidjan" },
@@ -69,7 +72,16 @@ const I18N = {
     cameraError: "La caméra n'a pas pu s'ouvrir. Écris le code du restaurant à la main.",
     shopNotFound: "Restaurant introuvable. Vérifie le code.",
     error: "Quelque chose n'a pas marché. Réessaie.",
-    free: "Gratuit", perMonth: "FCFA/mois"
+    free: "Gratuit", perMonth: "FCFA/mois",
+    flash: "Offres flash", featured: "Restaurants à la une",
+    restaurantCta: "Je suis un restaurant — S'inscrire gratuitement",
+    restaurantCtaSub: "Menu numérique, QR code et plats, gratuit jusqu'au " + FREE_UNTIL + ".",
+    sortDefault: "Pour toi", sortPriceAsc: "Prix croissant", sortPriceDesc: "Prix décroissant",
+    sortRating: "Meilleures notes", onlyPromo: "Promos", onlyOpen: "Ouverts",
+    endsIn: "Se termine dans", settings: "Paramètres", language: "Langue",
+    myShop: "Voir ma boutique", statistics: "Statistiques", team: "Équipe",
+    addToCart: "Ajouter au panier", noteDish: "Note pour le restaurant (ex. sans piment)",
+    soldBy: "chez"
   },
   en: {
     slogan: "All tastes, the best prices.", city: "City", pickup: "Pickup",
@@ -116,7 +128,16 @@ const I18N = {
     cameraError: "The camera could not open. Type the restaurant code instead.",
     shopNotFound: "Restaurant not found. Check the code.",
     error: "Something went wrong. Please try again.",
-    free: "Free", perMonth: "FCFA/month"
+    free: "Free", perMonth: "FCFA/month",
+    flash: "Flash deals", featured: "Featured restaurants",
+    restaurantCta: "I run a restaurant — Sign up for free",
+    restaurantCtaSub: "Digital menu, QR code and dishes, free until March 31, 2027.",
+    sortDefault: "For you", sortPriceAsc: "Price: low to high", sortPriceDesc: "Price: high to low",
+    sortRating: "Top rated", onlyPromo: "Deals", onlyOpen: "Open now",
+    endsIn: "Ends in", settings: "Settings", language: "Language",
+    myShop: "See my shop", statistics: "Statistics", team: "Team",
+    addToCart: "Add to cart", noteDish: "Note for the restaurant (e.g. no chilli)",
+    soldBy: "at"
   }
 };
 
@@ -124,6 +145,7 @@ const state = {
   lang: localStorage.getItem("zangora_lang") || "fr",
   mode: "retrait",
   category: "Tout",
+  sort: "default", onlyPromo: false, onlyOpen: false,
   query: "",
   city: "",
   restaurants: [],
@@ -240,62 +262,163 @@ function ratingOf(restaurantId) {
   if (!list.length) return null;
   return { avg: (list.reduce((a, x) => a + x.rating, 0) / list.length).toFixed(1), count: list.length };
 }
+function promoPct(d) {
+  return d.old_price && d.old_price > d.price
+    ? Math.round((1 - d.price / d.old_price) * 100) : 0;
+}
+function dishRating(d) {
+  const list = state.reviews.filter((x) => x.dish_id === d.id);
+  if (list.length) return { avg: (list.reduce((a, x) => a + x.rating, 0) / list.length).toFixed(1), count: list.length };
+  return ratingOf(d.restaurant_id);
+}
 function matchesQuery(text) {
   if (!state.query) return true;
   return norm(text).includes(norm(state.query));
 }
 
 /* ---------- Accueil ---------- */
+function restaurantCardHTML(r, featured) {
+  const rating = ratingOf(r.id);
+  return `<button class="restaurant-card" data-shop="${r.id}">
+    ${avatarHTML(r)}
+    <span>
+      <span class="r-name">${esc(r.name)}${featured ? `<span class="featured-badge">⭐ ${t("featured")}</span>` : ""}</span><br>
+      <span class="muted small">${esc(r.quartier || "")}${r.quartier ? ", " : ""}${esc(r.city)}</span><br>
+      ${openBadge(r)}
+      ${rating ? `<br><span class="small">★ ${rating.avg} (${rating.count})</span>` : ""}
+      ${r.delivery_enabled ? `<br><span class="muted small">🛵 ${t("delivery")}${r.delivery_fee ? " · " + fcfa(r.delivery_fee) : ""}</span>` : ""}
+    </span></button>`;
+}
 function renderHome() {
+  const fr = state.lang !== "en";
+  // Bouton restaurant visible (sauf si déjà restaurant)
+  const cta = $("#restaurantCta");
+  if (cta) {
+    cta.innerHTML = state.myRestaurant ? "" : `
+      <div class="restaurant-cta">
+        <span class="cta-icon">🍽️</span>
+        <div style="flex:1"><strong>${t("restaurantCta")}</strong><p>${t("restaurantCtaSub")}</p></div>
+        <button class="btn primary" data-action="restaurant-cta">${fr ? "Commencer" : "Start"}</button>
+      </div>`;
+  }
+  const quick = $("#quickRow");
+  if (quick) {
+    quick.innerHTML = [
+      ["scan", "▣", t("scan")], ["orders", "🧾", t("orders")], ["cart", "🛒", t("cart")],
+      ["account", "👤", t("account")], ["help", "❓", t("help")]
+    ].map(([go, icon, label]) =>
+      `<button class="quick-item" data-quick="${go}"><span class="q-icon">${icon}</span>${label}</button>`).join("");
+  }
   $("#catRow").innerHTML = CATEGORIES.map((c) =>
-    `<button class="cat-chip ${state.category === c ? "active" : ""}" data-cat="${esc(c)}">${esc(c)}</button>`).join("");
+    `<button class="cat-chip ${state.category === c ? "active" : ""}" data-cat="${esc(c)}">
+       <span class="cat-icon">${CATEGORY_ICONS[c] || "🍽️"}</span>${esc(c)}</button>`).join("");
 
   const rests = state.restaurants.filter((r) =>
     (!state.city || r.city === state.city) &&
+    (!state.onlyOpen || openStatus(r).open) &&
     matchesQuery(`${r.name} ${r.quartier || ""} ${r.city} ${r.description || ""}`));
-  $("#restaurantGrid").innerHTML = rests.map((r) => {
-    const rating = ratingOf(r.id);
-    return `<button class="restaurant-card" data-shop="${r.id}">
-      ${avatarHTML(r)}
-      <span>
-        <span class="r-name">${esc(r.name)}</span><br>
-        <span class="muted small">${esc(r.quartier || "")}${r.quartier ? ", " : ""}${esc(r.city)}</span><br>
-        ${openBadge(r)}
-        ${rating ? `<br><span class="small">★ ${rating.avg} (${rating.count})</span>` : ""}
-      </span></button>`;
-  }).join("");
+  $("#restaurantGrid").innerHTML = rests.map((r) => restaurantCardHTML(r, r.plan === "premium")).join("");
   const rEmpty = $("#restaurantEmpty");
   rEmpty.hidden = rests.length > 0;
   if (!rests.length) {
-    rEmpty.innerHTML = `<span class="empty-icon">🍽️</span><strong>${t("emptyRestaurants")}</strong><br>${t("emptyRestaurantsSub")}`;
+    const searching = Boolean(state.query || state.city || state.onlyOpen);
+    rEmpty.innerHTML = `<span class="empty-icon">🍽️</span><strong>${
+      searching ? (fr ? "Aucun restaurant trouvé." : "No restaurant found.") : t("emptyRestaurants")}</strong><br>${
+      searching ? (fr ? "Essaie un autre mot ou enlève les filtres." : "Try another word or clear the filters.")
+                : t("emptyRestaurantsSub")}
+      ${!state.myRestaurant ? `<br><button class="btn primary" data-action="restaurant-cta">${t("restaurantCta")}</button>` : ""}`;
   }
 
-  const dishes = state.dishes.filter((d) => {
+  // Offres flash : seulement de vraies promos décidées par le restaurant
+  const flash = state.dishes.filter((d) => promoPct(d) > 0 && restaurantById(d.restaurant_id));
+  const flashSection = $("#flashSection");
+  if (flashSection) {
+    flashSection.hidden = flash.length === 0;
+    if (flash.length) {
+      $("#flashRow").innerHTML = flash.slice(0, 12).map((d) => dishCardHTML(d)).join("");
+      updateFlashCountdown();
+    }
+  }
+  // À la une : Premium seulement, si présents
+  const featured = state.restaurants.filter((r) => r.plan === "premium" &&
+    (!state.city || r.city === state.city));
+  const featuredSection = $("#featuredSection");
+  if (featuredSection) {
+    featuredSection.hidden = featured.length === 0;
+    if (featured.length)
+      $("#featuredRow").innerHTML = featured.map((r) => restaurantCardHTML(r, true)).join("");
+  }
+
+  // Tri et filtres façon AliExpress
+  const sortBar = $("#sortBar");
+  if (sortBar) {
+    const chip = (key, label) =>
+      `<button class="sort-chip ${state.sort === key ? "active" : ""}" data-sort="${key}">${label}</button>`;
+    sortBar.innerHTML =
+      chip("default", t("sortDefault")) + chip("priceAsc", t("sortPriceAsc")) +
+      chip("priceDesc", t("sortPriceDesc")) + chip("rating", t("sortRating")) +
+      `<button class="sort-chip ${state.onlyPromo ? "active" : ""}" data-filter="promo">⚡ ${t("onlyPromo")}</button>` +
+      `<button class="sort-chip ${state.onlyOpen ? "active" : ""}" data-filter="open">● ${t("onlyOpen")}</button>`;
+  }
+
+  let dishes = state.dishes.filter((d) => {
     const r = restaurantById(d.restaurant_id);
     if (!r) return false;
     if (state.city && r.city !== state.city) return false;
     if (state.category !== "Tout" && d.category !== state.category) return false;
-    return matchesQuery(`${d.name} ${d.description || ""} ${r.name}`);
+    if (state.onlyPromo && promoPct(d) === 0) return false;
+    if (state.onlyOpen && !openStatus(r).open) return false;
+    if (state.mode === "livraison" && !r.delivery_enabled) return false;
+    return matchesQuery(`${d.name} ${d.description || ""} ${r.name} ${d.category || ""}`);
+  });
+  if (state.sort === "priceAsc") dishes = dishes.slice().sort((a, b) => a.price - b.price);
+  if (state.sort === "priceDesc") dishes = dishes.slice().sort((a, b) => b.price - a.price);
+  if (state.sort === "rating") dishes = dishes.slice().sort((a, b) => {
+    const ra = dishRating(a), rb = dishRating(b);
+    return (rb ? Number(rb.avg) : -1) - (ra ? Number(ra.avg) : -1);
   });
   $("#dishGrid").innerHTML = dishes.map((d) => dishCardHTML(d)).join("");
   const dEmpty = $("#dishEmpty");
   dEmpty.hidden = dishes.length > 0;
-  if (!dishes.length) dEmpty.innerHTML = `<span class="empty-icon">🥘</span>${t("emptyDishes")}`;
+  if (!dishes.length) {
+    const searching = Boolean(state.query || state.category !== "Tout" || state.onlyPromo || state.onlyOpen);
+    dEmpty.innerHTML = `<span class="empty-icon">🥘</span>${
+      searching ? (fr ? "Aucun plat ne correspond. Essaie un autre mot ou enlève les filtres."
+                      : "No dish matches. Try another word or clear the filters.")
+                : t("emptyDishes")}`;
+  }
   updateCartBadge();
 }
+function updateFlashCountdown() {
+  const el = $("#flashCountdown");
+  if (!el) return;
+  const now = new Date();
+  const midnight = new Date(now); midnight.setHours(24, 0, 0, 0);
+  const diff = Math.max(0, midnight - now);
+  const h = String(Math.floor(diff / 3600000)).padStart(2, "0");
+  const m = String(Math.floor(diff % 3600000 / 60000)).padStart(2, "0");
+  const sec = String(Math.floor(diff % 60000 / 1000)).padStart(2, "0");
+  el.textContent = `${t("endsIn")} ${h}:${m}:${sec}`;
+}
+setInterval(() => { if (!$("#flashSection").hidden) updateFlashCountdown(); }, 1000);
 function dishCardHTML(d) {
   const r = restaurantById(d.restaurant_id);
+  const pct = promoPct(d);
+  const rating = dishRating(d);
   const photo = d.photo_url
     ? `<img class="dish-photo" src="${esc(d.photo_url)}" alt="${esc(d.name)}" loading="lazy">`
-    : `<div class="dish-photo">🍛</div>`;
+    : `<div class="dish-photo">${CATEGORY_ICONS[d.category] || "🍛"}</div>`;
   return `<div class="dish-card" data-dish="${d.id}" role="button" tabindex="0">
+    ${pct ? `<span class="promo-badge">-${pct}%</span>` : ""}
     ${photo}
     <div class="dish-body">
       <div class="dish-name">${esc(d.name)}</div>
       <div class="dish-rest">${esc(r ? r.name : "")}</div>
+      ${rating ? `<div class="dish-meta"><span class="star">★ ${rating.avg}</span> (${rating.count})</div>` : ""}
+      ${r ? `<div class="dish-meta">${openBadge(r)}</div>` : ""}
       <div class="dish-foot">
         <span><span class="price">${fcfa(d.price)}</span>${
-          d.old_price ? `<span class="old-price">${fcfa(d.old_price)}</span>` : ""}</span>
+          pct ? `<span class="old-price">${fcfa(d.old_price)}</span>` : ""}</span>
         <button class="plus-btn" data-add="${d.id}" aria-label="${t("add")}">+</button>
       </div>
     </div></div>`;
@@ -354,43 +477,88 @@ function openShop(id) {
 function openDish(id) {
   const d = dishById(id) || (state.myDishes || []).find((x) => x.id === id);
   if (!d) return;
+  const fr = state.lang !== "en";
   const r = restaurantById(d.restaurant_id) || state.myRestaurant;
   const revs = state.reviews.filter((x) => x.dish_id === id);
+  const restRevs = revs.length ? revs : state.reviews.filter((x) => x.restaurant_id === d.restaurant_id);
+  const rating = dishRating(d);
+  const pct = promoPct(d);
+  // Galerie : photo du plat + photo du restaurant si différente (vraies données seulement)
+  const gallery = [];
+  if (d.photo_url) gallery.push(d.photo_url);
+  if (r && r.photo_url && r.photo_url !== d.photo_url) gallery.push(r.photo_url);
+  // Variantes / suppléments seulement si présents dans les données
+  const variants = Array.isArray(d.variants) ? d.variants : [];
+  const extras = Array.isArray(d.supplements) ? d.supplements
+    : Array.isArray(d.extras) ? d.extras : Array.isArray(d.options) ? d.options : [];
   $("#dishSheet").innerHTML = `
     <button class="sheet-close" data-close aria-label="×">×</button>
-    ${d.photo_url ? `<img class="dish-hero" src="${esc(d.photo_url)}" alt="${esc(d.name)}">`
-                  : `<div class="dish-hero">🍛</div>`}
-    <h2 style="margin-top:14px">${esc(d.name)}</h2>
+    <div class="dish-gallery">${gallery.length
+      ? gallery.map((src) => `<img class="dish-hero" src="${esc(src)}" alt="${esc(d.name)}">`).join("")
+      : `<div class="dish-hero">${CATEGORY_ICONS[d.category] || "🍛"}</div>`}</div>
+    <p style="margin-top:12px"><span class="price" style="font-size:19px">${fcfa(d.price)}</span>${
+      pct ? `<span class="old-price">${fcfa(d.old_price)}</span> <span class="promo-badge" style="position:static">-${pct}%</span>` : ""}</p>
+    <h2>${esc(d.name)}</h2>
     <p class="muted">${esc(r ? r.name : "")} · ${esc(d.category || "")}</p>
+    ${rating ? `<p class="small"><span class="stars">★ ${rating.avg}</span> (${rating.count} ${t("reviews").toLowerCase()})</p>` : ""}
     ${r ? openBadge(r) : ""}
     ${d.description ? `<p style="margin-top:8px">${esc(d.description)}</p>` : ""}
-    <p style="margin-top:10px"><span class="price" style="font-size:20px">${fcfa(d.price)}</span>${
-      d.old_price ? `<span class="old-price">${fcfa(d.old_price)}</span>` : ""}</p>
+    ${variants.length ? `<h3>${fr ? "Choisis" : "Choose"}</h3>
+      <div class="variant-row">${variants.map((v, i) =>
+        `<button class="variant-chip ${i === 0 ? "selected" : ""}" data-variant="${esc(v.name || v)}">${esc(v.name || v)}${v.price ? " · +" + fcfa(v.price) : ""}</button>`).join("")}</div>` : ""}
+    ${extras.length ? `<h3>${fr ? "Suppléments" : "Extras"}</h3>
+      <div class="variant-row">${extras.map((v) =>
+        `<button class="variant-chip" data-extra="${esc(v.name || v)}">${esc(v.name || v)}${v.price ? " · +" + fcfa(v.price) : ""}</button>`).join("")}</div>` : ""}
+    <label>${t("noteDish")}<input id="dishNote" type="text" autocomplete="off"
+      placeholder="${fr ? "Ex. : bien pimenté, sans oignon…" : "E.g. spicy, no onion…"}"></label>
     <div class="row-gap" style="align-items:center">
+      <span class="muted small">${fr ? "Quantité" : "Quantity"}</span>
       <span class="qty-ctrl">
         <button id="dishMinus">−</button><strong id="dishQty">1</strong><button id="dishPlus">+</button>
       </span>
-      <button class="btn primary" id="dishAdd" style="flex:1">${t("add")} · <span id="dishTotal">${fcfa(d.price)}</span></button>
     </div>
     ${r ? `<button class="btn full" data-shop="${r.id}">${t("seeShop")} : ${esc(r.name)}</button>` : ""}
     <h3>${t("reviews")}</h3>
-    ${revs.length ? revs.map((x) => `<div class="review">
+    ${restRevs.length ? restRevs.map((x) => `<div class="review">
         <span class="stars">${"★".repeat(x.rating)}${"☆".repeat(5 - x.rating)}</span>
         <strong>${esc(x.author_name)}</strong>${x.comment ? `<p>${esc(x.comment)}</p>` : ""}</div>`).join("")
-      : `<p class="muted">${t("noReviews")}</p>`}`;
+      : `<p class="muted">${t("noReviews")}</p>`}
+    <div class="dish-bottom-bar">
+      <button class="btn" id="dishAdd">${t("addToCart")}</button>
+      <button class="btn primary" id="dishOrder">${t("orderNow")} · <span id="dishTotal">${fcfa(d.price)}</span></button>
+    </div>`;
   $("#dishModal").hidden = false;
   let qty = 1;
   const upd = () => { $("#dishQty").textContent = qty; $("#dishTotal").textContent = fcfa(d.price * qty); };
   $("#dishMinus").onclick = () => { qty = Math.max(1, qty - 1); upd(); };
   $("#dishPlus").onclick = () => { qty = Math.min(50, qty + 1); upd(); };
-  $("#dishAdd").onclick = () => { addToCart(d.id, qty); $("#dishModal").hidden = true; };
+  $$("#dishSheet [data-variant]").forEach((b) => b.onclick = () => {
+    $$("#dishSheet [data-variant]").forEach((x) => x.classList.remove("selected"));
+    b.classList.add("selected");
+  });
+  $$("#dishSheet [data-extra]").forEach((b) => b.onclick = () => b.classList.toggle("selected"));
+  const collectNote = () => {
+    const parts = [];
+    const v = $("#dishSheet [data-variant].selected");
+    if (v) parts.push(v.dataset.variant);
+    $$("#dishSheet [data-extra].selected").forEach((b) => parts.push("+ " + b.dataset.extra));
+    const note = $("#dishNote").value.trim();
+    if (note) parts.push(note);
+    return parts.join(" · ");
+  };
+  $("#dishAdd").onclick = () => { addToCart(d.id, qty, collectNote()); $("#dishModal").hidden = true; };
+  $("#dishOrder").onclick = () => {
+    addToCart(d.id, qty, collectNote());
+    $("#dishModal").hidden = true;
+    showView("cart");
+  };
 }
 
 /* ---------- Panier ---------- */
 function saveCart() { localStorage.setItem("zangora_cart", JSON.stringify(state.cart)); }
-function addToCart(dishId, qty) {
-  const line = state.cart.find((x) => x.dishId === dishId);
-  if (line) line.qty += qty; else state.cart.push({ dishId, qty });
+function addToCart(dishId, qty, note) {
+  const line = state.cart.find((x) => x.dishId === dishId && (x.note || "") === (note || ""));
+  if (line) line.qty += qty; else state.cart.push({ dishId, qty, note: note || "" });
   saveCart(); updateCartBadge(); toast(t("added"));
 }
 function cartCount() { return state.cart.reduce((a, x) => a + x.qty, 0); }
@@ -403,7 +571,7 @@ function cartGroups() {
   for (const line of state.cart) {
     const d = dishById(line.dishId);
     if (!d) continue;
-    (groups[d.restaurant_id] = groups[d.restaurant_id] || []).push({ dish: d, qty: line.qty });
+    (groups[d.restaurant_id] = groups[d.restaurant_id] || []).push({ dish: d, qty: line.qty, note: line.note || "" });
   }
   return groups;
 }
@@ -411,7 +579,8 @@ function renderCart() {
   const groups = cartGroups();
   const ids = Object.keys(groups);
   if (!ids.length) {
-    $("#cartContent").innerHTML = `<div class="empty"><span class="empty-icon">🛒</span>${t("emptyCart")}</div>`;
+    $("#cartContent").innerHTML = `<div class="empty"><span class="empty-icon">🛒</span>${t("emptyCart")}
+      <br><button class="btn primary" data-nav-go="home">${state.lang === "en" ? "See the dishes" : "Voir les plats"}</button></div>`;
     return;
   }
   $("#cartContent").innerHTML = ids.map((rid) => {
@@ -424,8 +593,9 @@ function renderCart() {
     return `<div class="card">
       <h3 style="margin-top:0">${esc(r.name)}</h3>
       ${openBadge(r)}
-      ${lines.map(({ dish, qty }) => `<div class="cart-line">
+      ${lines.map(({ dish, qty, note }) => `<div class="cart-line">
         <div style="flex:1"><strong>${esc(dish.name)}</strong><br>
+          ${note ? `<span class="muted small">📝 ${esc(note)}</span><br>` : ""}
           <span class="price">${fcfa(dish.price * qty)}</span>
           <span class="muted small">(${fcfa(dish.price)})</span></div>
         <span class="qty-ctrl">
@@ -475,7 +645,8 @@ function openCheckout(restaurantId) {
       restaurant_id: restaurantId, order_code: code,
       customer_name: f.get("name"), customer_phone: f.get("phone"),
       mode: state.mode, address: f.get("address") || null,
-      note: f.get("note") || null,
+      note: [f.get("note"), ...lines.filter((l) => l.note).map((l) => l.dish.name + " : " + l.note)]
+        .filter(Boolean).join(" | ") || null,
       subtotal, delivery_fee: fee, total: subtotal + fee
     }).select().single();
     if (error) { btn.disabled = false; toast(t("error")); return; }
@@ -766,69 +937,83 @@ async function afterAuth() {
   showView(state.myRestaurant ? "restaurant" : "account");
 }
 
-/* ---------- Compte client ---------- */
+/* ---------- Compte client (rangé façon AliExpress) ---------- */
 function renderAccount() {
   const fr = state.lang !== "en";
   const name = state.user
     ? (state.user.user_metadata && state.user.user_metadata.full_name) || state.user.email
     : t("welcome");
+  const menuRow = (icon, label, sub, attrs) => `
+    <button class="menu-row" ${attrs}><span class="m-icon">${icon}</span>
+      <span class="m-label">${label}${sub ? `<small>${sub}</small>` : ""}</span>
+      <span class="m-arrow">›</span></button>`;
   $("#accountContent").innerHTML = `
     <div class="profile-head">
       ${avatarHTML(state.myRestaurant || { name: name === t("welcome") ? "Z" : name }, Boolean(state.myRestaurant))}
       <div>
         <h2>${esc(name)}</h2>
         <p class="muted">${state.myRestaurant
-          ? esc(state.myRestaurant.name)
-          : fr ? "Commande sans compte, ou crée ton restaurant." : "Order with no account, or create your restaurant."}</p>
-        ${state.myRestaurant ? `<span class="plan-badge">${PLANS[state.myRestaurant.plan].name}</span>` : ""}
+          ? esc(state.myRestaurant.name) + " · " + esc(state.myRestaurant.city)
+          : state.user
+            ? esc(state.user.email || "")
+            : fr ? "Commande sans compte, ou crée ton restaurant." : "Order with no account, or create your restaurant."}</p>
+        ${state.myRestaurant ? `<span class="plan-badge">${PLANS[state.myRestaurant.plan].name}</span> ${openBadge(state.myRestaurant)}` : ""}
       </div>
     </div>
+    ${state.myRestaurant ? `<div class="big-dishes-btn">
+        <button class="btn primary" id="accMyDishes">🍛 ${fr ? "Mes plats publiés" : "My published dishes"}</button>
+        <button class="btn" data-shop="${state.myRestaurant.id}">🏪 ${t("myShop")}</button>
+      </div>` : ""}
     ${!CONFIGURED ? `<div class="card"><strong>${fr ? "Configuration en cours" : "Setup in progress"}</strong>
       <p class="muted">${fr
         ? "Les comptes seront actifs dès que le patron de Zangora aura fini le branchement Supabase et Google."
         : "Accounts will go live once the Zangora owner finishes the Supabase and Google setup."}</p></div>` : ""}
-    <div class="card">
-      <div class="row-gap" style="margin:0">
-        <button class="btn" data-nav-go="orders">🧾 ${t("myOrders")}</button>
-        <button class="btn" data-nav-go="cart">🛒 ${t("cart")}</button>
-        <button class="btn" id="accountLang">🌐 ${state.lang === "fr" ? "English" : "Français"}</button>
-      </div>
+    ${CONFIGURED && !state.myRestaurant ? `
+      <button class="btn primary full" style="margin-top:14px;padding:14px" id="accCreateRest">
+        🍽️ ${t("restaurantCta")}</button>
+      ${!state.user ? `<button class="btn full" style="margin-top:10px" id="accLogin">${t("login")}</button>` : ""}` : ""}
+    <div class="menu-list">
+      ${menuRow("🧾", t("myOrders"), fr ? "Suivre tes commandes" : "Track your orders", 'data-nav-go="orders"')}
+      ${menuRow("🛒", t("cart"), cartCount() ? cartCount() + (fr ? " plat(s)" : " dish(es)") : (fr ? "Vide pour le moment" : "Empty for now"), 'data-nav-go="cart"')}
+      ${menuRow("▣", t("scan"), fr ? "Scanner le QR code d'un restaurant" : "Scan a restaurant QR code", 'data-nav-go="scan"')}
+      ${state.myRestaurant ? menuRow("🍽️", t("myRestaurant"), esc(state.myRestaurant.name), 'data-nav-go="restaurant"') : ""}
+      ${menuRow("🎟️", t("coupons"), t("couponsSoon"), 'id="accCoupons"')}
     </div>
-    <div class="coupon-card">
-      <div><strong>${t("coupons")}</strong><p>${t("couponsSoon")}</p></div>
-      <span class="soon-badge">${t("soon")}</span>
-    </div>
-    ${state.myRestaurant ? `<button class="btn primary full" style="margin-top:14px" data-nav-go="restaurant">
-        ${t("myRestaurant")} : ${esc(state.myRestaurant.name)}</button>` : ""}
     ${isAdmin() ? `<div class="acc admin-entry"><button class="acc-head" data-nav-go="admin">
         <span>👑 ${fr ? "Mon tableau administrateur" : "My admin dashboard"}
         <small>${fr ? "Visible par toi seul" : "Only you can see this"}</small></span>
-        <span class="acc-arrow">⌄</span></button></div>` : ""}
-    ${CONFIGURED && !state.user ? `
-      <button class="btn primary full" style="margin-top:14px" id="accSignup">${t("createRestaurant")} — ${t("signup")}</button>
-      <button class="btn full" style="margin-top:10px" id="accLogin">${t("login")}</button>` : ""}
-    ${CONFIGURED && state.user && !state.myRestaurant && !isAdmin() ? `
-      <button class="btn primary full" style="margin-top:14px" id="accCreateRest">${t("createRestaurant")}</button>` : ""}
-    ${state.user ? `<button class="btn danger full" style="margin-top:14px" id="accLogout">${t("logout")}</button>` : ""}
-    <div class="card">
-      <h3 style="margin-top:0">${fr ? "Aide et informations" : "Help and information"}</h3>
-      <div class="footer-links" style="justify-content:flex-start">
-        <button data-legal="help">${t("help")}</button>
-        <button data-legal="terms">${t("terms")}</button>
-        <button data-legal="privacy">${t("privacy")}</button>
-      </div>
-    </div>`;
+        <span class="acc-arrow">›</span></button></div>` : ""}
+    <div class="menu-list">
+      ${menuRow("🌐", t("language"), state.lang === "fr" ? "Français · English" : "English · Français", 'id="accountLang"')}
+      ${menuRow("⚙️", t("settings"), fr ? "Langue, aide et informations" : "Language, help and information", 'data-legal="help"')}
+      ${menuRow("❓", t("help"), fr ? "Questions et réponses" : "Questions and answers", 'data-legal="help"')}
+      ${menuRow("📄", t("terms"), "", 'data-legal="terms"')}
+      ${menuRow("🔒", t("privacy"), "", 'data-legal="privacy"')}
+    </div>
+    <p class="muted small" style="text-align:center;margin-top:14px">
+      Zangora · ${t("slogan")}<br>${fr ? "Support bientôt disponible." : "Support coming soon."}</p>
+    ${state.user ? `<button class="btn danger full" style="margin-top:10px" id="accLogout">${t("logout")}</button>` : ""}`;
   const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
-  on("#accSignup", () => openAuth("signup"));
+  on("#accCreateRest", () => state.user ? afterAuth() : openAuth("signup"));
   on("#accLogin", () => openAuth("login"));
-  on("#accCreateRest", () => afterAuth());
+  on("#accMyDishes", () => { showView("restaurant"); openAccSection("plats"); });
+  on("#accCoupons", () => toast(t("couponsSoon")));
   on("#accountLang", toggleLang);
   on("#accLogout", async () => {
     await sb.auth.signOut();
-    state.user = null; state.myRestaurant = null;
+    state.user = null; state.myRestaurant = null; state.myDishes = [];
     clearInterval(state.pollTimer);
-    renderAccount(); toast(t("logout"));
+    $("#accountBadge").hidden = true;
+    renderAccount(); renderHome(); toast(t("logout"));
   });
+}
+function openAccSection(id) {
+  setTimeout(() => {
+    $$("#restaurantContent .acc").forEach((a) =>
+      a.classList.toggle("open", a.dataset.acc === id));
+    const el = $(`#restaurantContent [data-acc="${id}"]`);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, 60);
 }
 
 /* ---------- Espace restaurant (accordéon, en ordre) ---------- */
@@ -879,6 +1064,10 @@ async function renderRestaurant() {
           ? "Offre en attente de validation par le patron de Zangora."
           : "Plan waiting for approval by the Zangora owner."}</p>` : ""}
       </div>
+    </div>
+    <div class="big-dishes-btn">
+      <button class="btn primary" id="bigMyDishes">🍛 ${fr ? "Mes plats publiés" : "My published dishes"} · ${dishes.length}</button>
+      <button class="btn" data-shop="${r.id}">🏪 ${t("myShop")}</button>
     </div>
     <input type="file" id="profilePhotoInput" accept="image/*" hidden>
 
@@ -988,6 +1177,39 @@ async function renderRestaurant() {
         ? "Petit budget, petit accès. Gros budget, gros accès. Pour changer d'offre, écris au patron de Zangora."
         : "Small budget, small access. Big budget, big access. To change plan, message the Zangora owner."}</p>`)}
 
+    ${accSection("stats", "📊 " + t("statistics"),
+      r.plan === "essentiel"
+        ? (fr ? "Statistiques complètes dès Choice" : "Full statistics from Choice")
+        : (fr ? "Tes commandes et tes plats" : "Your orders and dishes"), `
+      <div id="restaurantStats"><p class="muted">…</p></div>
+      ${r.plan === "essentiel" ? `<div class="lock-note"><span>🔒</span><span>${fr
+        ? "Avec Essentiel, tu vois l'essentiel ici. Choice ajoute les statistiques de base et Premium les statistiques avancées."
+        : "With Essentiel you see the basics here. Choice adds basic statistics and Premium advanced statistics."}</span></div>` : ""}`)}
+
+    ${accSection("equipe", "👥 " + t("team"),
+      r.plan === "essentiel"
+        ? (fr ? "🔒 Dès Choice" : "🔒 From Choice")
+        : r.plan === "choice" ? (fr ? "Jusqu'à 2 personnes" : "Up to 2 people")
+        : (fr ? "Jusqu'à 5 personnes" : "Up to 5 people"), `
+      ${r.plan === "essentiel"
+        ? `<div class="lock-note"><span>🔒</span><span>${fr
+            ? "L'équipe (gérant, cuisinier) arrive avec Choice (2 personnes) et Premium (5 personnes). Petit budget, petit accès ; gros budget, gros accès."
+            : "Team access (manager, cook) comes with Choice (2 people) and Premium (5 people). Small budget, small access; big budget, big access."}</span></div>`
+        : `<p class="muted">${fr
+            ? "Ton offre permet une équipe de " + (r.plan === "choice" ? "2" : "5") + " personnes. L'ajout de membres arrive bientôt ; en attendant, partage ton lien de boutique avec ton équipe."
+            : "Your plan allows a team of " + (r.plan === "choice" ? "2" : "5") + ". Adding members is coming soon; meanwhile share your shop link with your team."}</p>
+           <button class="btn" id="teamShare">${fr ? "Partager mon lien" : "Share my link"}</button>`}`)}
+
+    ${accSection("parametres", "⚙️ " + t("settings"),
+      fr ? "Langue, son, compte" : "Language, sound, account", `
+      <div class="kv"><span>🌐 ${t("language")}</span>
+        <button class="btn small-btn" id="restLang">${state.lang === "fr" ? "Français → English" : "English → Français"}</button></div>
+      <div class="kv"><span>🔔 ${fr ? "Son des nouvelles commandes" : "New order sound"}</span>
+        <span class="switch"><input type="checkbox" id="soundToggle2" ${state.soundOn ? "checked" : ""}><i></i></span></div>
+      <div class="kv"><span>${fr ? "Compte connecté" : "Signed in as"}</span>
+        <span class="muted small">${esc(state.user ? state.user.email || "" : "")}</span></div>
+      <button class="btn danger full" id="restLogout" style="margin-top:10px">${t("logout")}</button>`)}
+
     ${accSection("aide", fr ? "Aide et informations" : "Help and information", "", `
       <div class="footer-links" style="justify-content:flex-start">
         <button data-legal="help">${t("help")}</button>
@@ -1060,6 +1282,27 @@ function bindRestaurant(r, fr) {
     if (state.soundOn) playBell();
   };
   $("#testSound").onclick = () => { playBell(); if (navigator.vibrate) navigator.vibrate(120); };
+  const bigDishes = $("#bigMyDishes");
+  if (bigDishes) bigDishes.onclick = () => openAccSection("plats");
+  const teamShare = $("#teamShare");
+  if (teamShare) teamShare.onclick = () => shareText(r.name + " sur Zangora", shopURL(r));
+  const restLang = $("#restLang");
+  if (restLang) restLang.onclick = toggleLang;
+  const sound2 = $("#soundToggle2");
+  if (sound2) sound2.onchange = (e) => {
+    state.soundOn = e.target.checked;
+    localStorage.setItem("zangora_sound", state.soundOn ? "on" : "off");
+    const main = $("#soundToggle"); if (main) main.checked = state.soundOn;
+    if (state.soundOn) playBell();
+  };
+  const restLogout = $("#restLogout");
+  if (restLogout) restLogout.onclick = async () => {
+    await sb.auth.signOut();
+    state.user = null; state.myRestaurant = null; state.myDishes = [];
+    clearInterval(state.pollTimer);
+    $("#accountBadge").hidden = true;
+    renderHome(); showView("account"); toast(t("logout"));
+  };
   const setForce = async (value) => {
     const today = nowIn(tzFor(r.country)).date;
     await sb.from("restaurants")
@@ -1190,6 +1433,19 @@ async function loadRestaurantOrders(r) {
   const orders = data || [];
   const today = new Date().toDateString();
   const todays = orders.filter((o) => new Date(o.created_at).toDateString() === today);
+  const statsBox = $("#restaurantStats");
+  if (statsBox) {
+    const rating = ratingOf(r.id);
+    const done = orders.filter((o) => o.status === "terminee");
+    statsBox.innerHTML = `<div class="stat-grid">
+      <div class="stat-card"><b>${todays.length}</b>${fr ? "Commandes aujourd'hui" : "Orders today"}</div>
+      <div class="stat-card"><b>${fcfa(todays.reduce((a, o) => a + o.total, 0))}</b>${fr ? "Total aujourd'hui" : "Total today"}</div>
+      <div class="stat-card"><b>${orders.length}</b>${fr ? "Commandes au total" : "Total orders"}</div>
+      <div class="stat-card"><b>${fcfa(done.reduce((a, o) => a + o.total, 0))}</b>${fr ? "Commandes terminées" : "Completed orders"}</div>
+      <div class="stat-card"><b>${(state.myDishes || []).filter((d) => d.is_published).length}</b>${fr ? "Plats publiés" : "Published dishes"}</div>
+      <div class="stat-card"><b>${rating ? "★ " + rating.avg : "—"}</b>${rating ? rating.count + " " + t("reviews").toLowerCase() : (fr ? "Pas encore d'avis" : "No reviews yet")}</div>
+    </div>`;
+  }
   box.innerHTML = `
     <div class="kv"><span>${fr ? "Commandes aujourd'hui" : "Orders today"}</span><strong>${todays.length}</strong></div>
     <div class="kv"><span>${fr ? "Total aujourd'hui" : "Total today"}</span><strong>${fcfa(todays.reduce((a, o) => a + o.total, 0))}</strong></div>
@@ -1509,7 +1765,10 @@ function applyLang() {
   const banner = $("#configBanner");
   banner.hidden = CONFIGURED;
   banner.textContent = t("configBanner");
+  const sloganEl = $(".brand-slogan");
+  if (sloganEl) sloganEl.textContent = t("slogan");
   renderHome();
+  if (!$("#view-restaurant").hidden) renderRestaurant();
   if (!$("#view-account").hidden) renderAccount();
   if (!$("#view-cart").hidden) renderCart();
   if (!$("#view-orders").hidden) renderOrders();
@@ -1518,6 +1777,29 @@ function toggleLang() {
   state.lang = state.lang === "fr" ? "en" : "fr";
   localStorage.setItem("zangora_lang", state.lang);
   applyLang();
+}
+
+/* ---------- Suggestions de recherche ---------- */
+function renderSuggestions() {
+  const box = $("#searchSuggest");
+  if (!box) return;
+  const q = norm(state.query.trim());
+  if (!q) { box.hidden = true; box.innerHTML = ""; return; }
+  const dishHits = state.dishes.filter((d) => norm(d.name).includes(q)).slice(0, 4);
+  const restHits = state.restaurants.filter((r) => norm(r.name).includes(q)).slice(0, 3);
+  if (!dishHits.length && !restHits.length) { box.hidden = true; return; }
+  box.innerHTML =
+    restHits.map((r) => `<button data-suggest-shop="${r.id}">🏪 ${esc(r.name)}
+      <span class="muted small">${esc(r.quartier || "")} ${esc(r.city)}</span></button>`).join("") +
+    dishHits.map((d) => `<button data-suggest-dish="${d.id}">${CATEGORY_ICONS[d.category] || "🍛"} ${esc(d.name)}
+      <span class="price small">${fcfa(d.price)}</span></button>`).join("");
+  box.hidden = false;
+  $$("#searchSuggest [data-suggest-shop]").forEach((b) => b.onclick = () => {
+    box.hidden = true; openShop(b.dataset.suggestShop);
+  });
+  $$("#searchSuggest [data-suggest-dish]").forEach((b) => b.onclick = () => {
+    box.hidden = true; openDish(b.dataset.suggestDish);
+  });
 }
 
 /* ---------- Démarrage ---------- */
@@ -1547,10 +1829,14 @@ function init() {
     state.query = search.value;
     $("#clearSearch").hidden = !search.value;
     if ($("#view-home").hidden) showView("home"); else renderHome();
+    renderSuggestions();
   });
+  search.addEventListener("focus", renderSuggestions);
+  search.addEventListener("blur", () =>
+    setTimeout(() => { $("#searchSuggest").hidden = true; }, 180));
   search.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); search.blur(); }
-    if (e.key === "Escape") { search.value = ""; state.query = ""; renderHome(); }
+    if (e.key === "Escape") { search.value = ""; state.query = ""; $("#searchSuggest").hidden = true; renderHome(); }
   });
   $("#clearSearch").onclick = () => {
     search.value = ""; state.query = ""; $("#clearSearch").hidden = true; renderHome();
@@ -1560,6 +1846,7 @@ function init() {
     state.mode = mode;
     $("#modePickup").classList.toggle("active", mode === "retrait");
     $("#modeDelivery").classList.toggle("active", mode === "livraison");
+    renderHome();
     if (!$("#view-cart").hidden) renderCart();
   };
   $("#modePickup").onclick = () => setMode("retrait");
@@ -1578,6 +1865,27 @@ function init() {
     if (legal) openLegal(legal.dataset.legal);
     const cat = e.target.closest("[data-cat]");
     if (cat) { state.category = cat.dataset.cat; renderHome(); }
+    const sortChip = e.target.closest("[data-sort]");
+    if (sortChip) { state.sort = sortChip.dataset.sort; renderHome(); }
+    const filterChip = e.target.closest("[data-filter]");
+    if (filterChip) {
+      if (filterChip.dataset.filter === "promo") state.onlyPromo = !state.onlyPromo;
+      if (filterChip.dataset.filter === "open") state.onlyOpen = !state.onlyOpen;
+      renderHome();
+    }
+    const ctaBtn = e.target.closest('[data-action="restaurant-cta"]');
+    if (ctaBtn) {
+      if (state.myRestaurant) showView("restaurant");
+      else if (state.user) afterAuth();
+      else openAuth("signup");
+      return;
+    }
+    const quickBtn = e.target.closest("[data-quick]");
+    if (quickBtn) {
+      if (quickBtn.dataset.quick === "help") openLegal("help");
+      else showView(quickBtn.dataset.quick);
+      return;
+    }
     const add = e.target.closest("[data-add]");
     if (add) { e.stopPropagation(); addToCart(add.dataset.add, 1); return; }
     const shop = e.target.closest("[data-shop]");
@@ -1612,6 +1920,7 @@ function init() {
   applyLang();
   loadData().then(async () => {
     await refreshSession();
+    renderHome();
     // Retour depuis Google ou lien de confirmation email
     if (state.user && !state.myRestaurant && !isAdmin() &&
         (window.location.hash.includes("access_token") ||
@@ -1622,7 +1931,10 @@ function init() {
     // Lien direct vers une boutique : ?r=<id du restaurant> (QR code)
     const rId = new URLSearchParams(window.location.search).get("r");
     if (rId) openShop(rId);
-    if (sb) sb.auth.onAuthStateChange(async () => { await refreshSession(); });
+    if (sb) sb.auth.onAuthStateChange(async () => {
+      await refreshSession(); renderHome();
+      if (!$("#view-account").hidden) renderAccount();
+    });
   });
 }
 document.addEventListener("DOMContentLoaded", init);
