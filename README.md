@@ -1,7 +1,9 @@
 # Zangora
 
-Menus numériques et commande en ligne pour les restaurants du Burkina Faso,
-de Côte d'Ivoire et du Togo. Prix en FCFA, QR code, aucune application à installer.
+Le magasin de repas en ligne : le client rentre chercher quoi manger et
+commande chez les restaurants près de lui, au Burkina Faso, en Côte d'Ivoire
+et au Togo. Prix en FCFA, retrait ou livraison, aucune application à
+installer. Le QR code n'est qu'un petit raccourci en plus pour les tables.
 
 **Tous les goûts, les meilleurs prix.**
 

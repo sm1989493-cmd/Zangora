@@ -63,15 +63,15 @@ const COUNTRIES = [
 const I18N = {
   fr: {
     slogan: "Tous les goûts, les meilleurs prix.", city: "Ville", pickup: "Retrait",
-    delivery: "Livraison", heroTitle: "Commande tes plats préférés",
-    heroSub: "Scanne le QR code du restaurant, vois le menu, commande sans application.",
+    delivery: "Livraison", heroTitle: "Trouve ton repas",
+    heroSub: "Cherche quoi manger chez les restaurants près de toi, commande sans compte.",
     heroFree: "Restaurants : gratuit jusqu'au " + FREE_UNTIL,
     restaurants: "Restaurants", dishes: "Plats", refresh: "Actualiser",
     coupons: "Coupons et bonus", couponsSoon: "Les coupons arrivent bientôt sur Zangora.",
     soon: "Bientôt", terms: "Conditions d'utilisation", privacy: "Confidentialité",
     help: "Aide", back: "Retour", cart: "Panier", myOrders: "Mes commandes",
     scanTitle: "Scanner le QR code du restaurant",
-    scanSub: "Vise le QR code affiché dans l'établissement : son menu s'ouvre aussitôt.",
+    scanSub: "Petit raccourci : vise le QR code sur la table ou au comptoir, sa boutique s'ouvre. Sinon, cherche ton plat dans le magasin.",
     startCamera: "Ouvrir la caméra", stopCamera: "Arrêter",
     scanManual: "Ou cherche le restaurant par son nom", openShop: "Ouvrir la boutique",
     scanSearchPh: "Nom du restaurant, quartier, ville...",
@@ -118,7 +118,7 @@ const I18N = {
     free: "Gratuit", perMonth: "FCFA/mois",
     flash: "Offres flash", featured: "Restaurants à la une",
     restaurantCta: "Je suis un restaurant — S'inscrire gratuitement",
-    restaurantCtaSub: "Menu numérique, QR code et plats, gratuit jusqu'au " + FREE_UNTIL + ".",
+    restaurantCtaSub: "Ta boutique en ligne, tes plats et tes commandes directes, gratuit jusqu'au " + FREE_UNTIL + ".",
     sortDefault: "Pour toi", sortPriceAsc: "Prix croissant", sortPriceDesc: "Prix décroissant",
     sortRating: "Meilleures notes", onlyPromo: "Promos", onlyOpen: "Ouverts",
     endsIn: "Se termine dans", settings: "Paramètres", language: "Langue",
@@ -128,15 +128,15 @@ const I18N = {
   },
   en: {
     slogan: "All tastes, the best prices.", city: "City", pickup: "Pickup",
-    delivery: "Delivery", heroTitle: "Order your favourite dishes",
-    heroSub: "Scan the restaurant QR code, see the menu, order with no app to install.",
+    delivery: "Delivery", heroTitle: "Find your meal",
+    heroSub: "Search what to eat at restaurants near you, order with no account.",
     heroFree: "Restaurants: free until March 31, 2027",
     restaurants: "Restaurants", dishes: "Dishes", refresh: "Refresh",
     coupons: "Coupons and bonuses", couponsSoon: "Coupons are coming soon on Zangora.",
     soon: "Soon", terms: "Terms of use", privacy: "Privacy",
     help: "Help", back: "Back", cart: "Cart", myOrders: "My orders",
     scanTitle: "Scan the restaurant QR code",
-    scanSub: "Point at the QR code shown in the restaurant: its menu opens right away.",
+    scanSub: "Small shortcut: point at the QR code on the table or counter, its shop opens. Otherwise, search your dish in the shop.",
     startCamera: "Open camera", stopCamera: "Stop",
     scanManual: "Or search for the restaurant by name", openShop: "Open the shop",
     scanSearchPh: "Restaurant name, neighbourhood, city...",
@@ -183,7 +183,7 @@ const I18N = {
     free: "Free", perMonth: "FCFA/month",
     flash: "Flash deals", featured: "Featured restaurants",
     restaurantCta: "I run a restaurant — Sign up for free",
-    restaurantCtaSub: "Digital menu, QR code and dishes, free until March 31, 2027.",
+    restaurantCtaSub: "Your online shop, your dishes and direct orders, free until March 31, 2027.",
     sortDefault: "For you", sortPriceAsc: "Price: low to high", sortPriceDesc: "Price: high to low",
     sortRating: "Top rated", onlyPromo: "Deals", onlyOpen: "Open now",
     endsIn: "Ends in", settings: "Settings", language: "Language",
@@ -949,18 +949,18 @@ function renderHomeStatic() {
   homeStaticSignature = signature;
   const fr = state.lang !== "en";
   const trustTitle = $("#trustTitle"), trustSub = $("#trustSub");
-  if (trustTitle) trustTitle.textContent = homeText("Paiement à la livraison", "Pay on delivery");
+  if (trustTitle) trustTitle.textContent = homeText("Le magasin de repas près de chez toi", "The meal shop near you");
   if (trustSub) trustSub.textContent = homeText(
-    "Commande en toute confiance, sans compte", "Order with confidence, no account needed");
+    "Cherche un plat, commande sans compte, paie au restaurant", "Search a dish, order with no account, pay the restaurant");
   const groupedTitle = $("#groupedTitle");
   if (groupedTitle) groupedTitle.textContent = homeText("Offres groupées", "Bundle offers");
   const categoriesTitle = $("#categoriesTitle");
-  if (categoriesTitle) categoriesTitle.textContent = homeText("Catégories", "Categories");
+  if (categoriesTitle) categoriesTitle.textContent = homeText("Chercher par envie", "Search by craving");
   const flashTitle = $("#flashTitle"), flashEnd = $("#flashEnd");
   if (flashTitle) flashTitle.textContent = t("flash");
   if (flashEnd) flashEnd.textContent = homeText("— Fin du service", "— End of service");
   const recommendationsTitle = $("#recommendationsTitle");
-  if (recommendationsTitle) recommendationsTitle.textContent = homeText("Vous aimerez aussi", "You may also like");
+  if (recommendationsTitle) recommendationsTitle.textContent = homeText("Plats à commander", "Dishes to order");
   const filterToggle = $("#filterToggle");
   if (filterToggle) filterToggle.textContent = `⚙ ${homeText("Filtres", "Filters")}`;
   const sortLabel = $("#sortLabel");
@@ -980,33 +980,41 @@ function renderHomeStatic() {
   const track = $("#bannerTrack");
   if (track) {
     const slides = fr ? [
-      { cls: "banner-one", icon: "🍗", kicker: "Exclusivité % nouveau client",
-        title: "Tous les goûts, les meilleurs prix.",
-        sub: "Restaurants : menu, QR code et plats gratuits jusqu'au 31 mars 2027",
-        actions: `<button class="banner-btn light" data-home-scroll="recommendations">Voir les offres</button>
-                  ${state.myRestaurant ? "" : `<button class="banner-btn outline" data-action="restaurant-cta">Je suis un restaurant</button>`}` },
-      { cls: "banner-two", icon: "⚡", kicker: "Offres flash du jour",
-        title: "Grandes baisses sur les plats du jour",
-        sub: "Les prix barrés sont décidés par chaque restaurant.",
-        actions: `<button class="banner-btn light" data-home-scroll="flash">Voir les offres flash</button>` },
-      { cls: "banner-three", icon: "🛵", kicker: "Retrait ou livraison",
+      { cls: "banner-one", icon: "🍗", kicker: "Le magasin de repas",
+        title: "Trouve ton repas, commande près de chez toi",
+        sub: "Tous les goûts, les meilleurs prix. Cherche un plat, un quartier, une envie.",
+        actions: `<button class="banner-btn light" data-home-scroll="recommendations">Voir les plats</button>
+                  <button class="banner-btn outline" data-home-scroll="categories">Chercher par envie</button>` },
+      { cls: "banner-two", icon: "🟢", kicker: "Ouverts maintenant",
+        title: "Restaurants ouverts près de chez toi",
+        sub: "Choisis ton quartier, retrait ou livraison, et commande directement.",
+        actions: `<button class="banner-btn light" data-home-scroll="restaurants">Voir les restaurants</button>` },
+      { cls: "banner-three", icon: "🛵", kicker: "Sans compte",
         title: "Commande en ligne, paie au restaurant",
-        sub: "Sans compte et sans application à installer.",
-        actions: `<button class="banner-btn light" data-home-scroll="restaurants">Découvrir les restaurants</button>` }
+        sub: "À la réception ou par Mobile Money direct au restaurant.",
+        actions: `<button class="banner-btn light" data-home-scroll="flash">Voir les promos</button>` },
+      { cls: "banner-one", icon: "🏪", kicker: "Pour les restaurants",
+        title: "Ta boutique en ligne, gratuit jusqu'au 31 mars 2027",
+        sub: "Tes plats, tes commandes directes, et un QR code en plus pour tes tables.",
+        actions: `${state.myRestaurant ? `<button class="banner-btn light" data-nav-go="restaurant">Ouvrir mon restaurant</button>` : `<button class="banner-btn light" data-action="restaurant-cta">Je suis un restaurant</button>`}` }
     ] : [
-      { cls: "banner-one", icon: "🍗", kicker: "New customer exclusive %",
-        title: "All tastes, the best prices.",
-        sub: "Restaurants: menu, QR code and dishes free until March 31, 2027",
-        actions: `<button class="banner-btn light" data-home-scroll="recommendations">See offers</button>
-                  ${state.myRestaurant ? "" : `<button class="banner-btn outline" data-action="restaurant-cta">I run a restaurant</button>`}` },
-      { cls: "banner-two", icon: "⚡", kicker: "Today's flash deals",
-        title: "Big price drops on today's dishes",
-        sub: "Crossed-out prices are set by each restaurant.",
-        actions: `<button class="banner-btn light" data-home-scroll="flash">See flash deals</button>` },
-      { cls: "banner-three", icon: "🛵", kicker: "Pickup or delivery",
+      { cls: "banner-one", icon: "🍗", kicker: "The meal shop",
+        title: "Find your meal, order near you",
+        sub: "All tastes, the best prices. Search a dish, an area, a craving.",
+        actions: `<button class="banner-btn light" data-home-scroll="recommendations">See dishes</button>
+                  <button class="banner-btn outline" data-home-scroll="categories">Search by craving</button>` },
+      { cls: "banner-two", icon: "🟢", kicker: "Open now",
+        title: "Restaurants open near you",
+        sub: "Pick your area, pickup or delivery, and order directly.",
+        actions: `<button class="banner-btn light" data-home-scroll="restaurants">See restaurants</button>` },
+      { cls: "banner-three", icon: "🛵", kicker: "No account",
         title: "Order online, pay the restaurant",
-        sub: "No account and no app to install.",
-        actions: `<button class="banner-btn light" data-home-scroll="restaurants">Discover restaurants</button>` }
+        sub: "On receipt or by Mobile Money straight to the restaurant.",
+        actions: `<button class="banner-btn light" data-home-scroll="flash">See deals</button>` },
+      { cls: "banner-one", icon: "🏪", kicker: "For restaurants",
+        title: "Your online shop, free until March 31, 2027",
+        sub: "Your dishes, direct orders, and a QR code as an extra for your tables.",
+        actions: `${state.myRestaurant ? `<button class="banner-btn light" data-nav-go="restaurant">Open my restaurant</button>` : `<button class="banner-btn light" data-action="restaurant-cta">I run a restaurant</button>`}` }
     ];
     track.innerHTML = slides.map((slide) => `
       <article class="home-banner ${slide.cls}">
@@ -1027,8 +1035,8 @@ function renderHomeStatic() {
         <h2>Tu as un restaurant ?</h2><p>Gratuit jusqu'au 31 mars 2027</p></div></div>
       <div class="steps-grid">
         <article><b>1</b><span>📝</span><strong>Crée ton restaurant gratuitement</strong></article>
-        <article><b>2</b><span>🍛</span><strong>Publie tes plats dans « Mes plats publiés »</strong></article>
-        <article><b>3</b><span>▣</span><strong>Affiche ton QR code et reçois tes clients</strong></article>
+        <article><b>2</b><span>🍛</span><strong>Publie tes plats, les clients les trouvent dans le magasin</strong></article>
+        <article><b>3</b><span>🛵</span><strong>Reçois tes commandes directes, QR code en plus pour tes tables</strong></article>
       </div>
       ${state.myRestaurant
         ? `<button class="btn primary full" data-nav-go="restaurant">Ouvrir mon restaurant</button>`
@@ -1038,8 +1046,8 @@ function renderHomeStatic() {
         <h2>Do you run a restaurant?</h2><p>Free until March 31, 2027</p></div></div>
       <div class="steps-grid">
         <article><b>1</b><span>📝</span><strong>Create your restaurant for free</strong></article>
-        <article><b>2</b><span>🍛</span><strong>Publish dishes in “My published dishes”</strong></article>
-        <article><b>3</b><span>▣</span><strong>Display your QR code and welcome customers</strong></article>
+        <article><b>2</b><span>🍛</span><strong>Publish dishes, customers find them in the shop</strong></article>
+        <article><b>3</b><span>🛵</span><strong>Get direct orders, QR code as an extra for tables</strong></article>
       </div>
       ${state.myRestaurant
         ? `<button class="btn primary full" data-nav-go="restaurant">Open my restaurant</button>`
@@ -1058,9 +1066,10 @@ function renderHomeStatic() {
             : `<button data-action="restaurant-cta">${homeText("Créer mon restaurant", "Create my restaurant")}</button>`}
           <button data-home-scroll="steps">${homeText("Comment ça marche", "How it works")}</button></div>
         <div><h3>${homeText("Pour les clients", "For customers")}</h3>
-          <button data-nav-go="scan">${t("scan")}</button>
+          <button data-nav-go="boutique">${t("boutique")}</button>
           <button data-nav-go="orders">${t("myOrders")}</button>
-          <button data-nav-go="cart">${t("cart")}</button></div>
+          <button data-nav-go="cart">${t("cart")}</button>
+          <button data-nav-go="scan">${t("scan")}</button></div>
         <div><h3>${homeText("Aide et informations", "Help and information")}</h3>
           <button data-legal="help">${t("help")}</button>
           <button data-legal="terms">${t("terms")}</button>
@@ -1361,6 +1370,10 @@ function renderBoutique() {
     if (state.boutiqueFilter === "open" && !openStatus(r).open) return false;
     if (state.boutiqueFilter === "delivery" && !r.delivery_enabled) return false;
     if (state.boutiqueFilter === "featured" && r.plan !== "premium") return false;
+    if (state.boutiqueFilter === "promo" &&
+        !state.dishes.some((d) => d.restaurant_id === r.id && promoPct(d) > 0)) return false;
+    if (state.boutiqueFilter === "cheap" &&
+        !state.dishes.some((d) => d.restaurant_id === r.id && d.price <= 1500)) return false;
     if (state.mode === "livraison" && !r.delivery_enabled) return false;
     if (!state.query) return true;
     const ownDishes = state.dishes.filter((d) => d.restaurant_id === r.id)
@@ -1381,6 +1394,8 @@ function renderBoutique() {
     ["all", fr ? "Tous" : "All"],
     ["open", fr ? "Ouverts" : "Open"],
     ["delivery", t("delivery")],
+    ["promo", fr ? "⚡ Promos" : "⚡ Deals"],
+    ["cheap", fr ? "Petit prix" : "Low price"],
     ["featured", fr ? "À la une" : "Featured"]
   ].map(([key, label]) =>
     `<button class="sort-chip ${state.boutiqueFilter === key ? "active" : ""}" data-boutique-filter="${key}">${label}</button>`).join("");
@@ -1400,9 +1415,15 @@ function renderBoutique() {
       matchesQuery(`${d.name} ${d.description || ""} ${r.name} ${d.category || ""}`);
   });
   box.innerHTML = `
+    <section class="boutique-section reveal">
+      <div class="section-head compact-head"><h2>${fr ? "🏪 Le magasin de repas" : "🏪 The meal shop"}</h2></div>
+      <p class="muted small">${fr
+        ? "Cherche par envie, catégorie, quartier ou prix. Restaurants ouverts, retrait ou livraison, commande sans compte."
+        : "Search by craving, category, area or price. Open restaurants, pickup or delivery, order with no account."}</p>
+    </section>
     ${banner}
     <section class="boutique-section reveal">
-      <div class="section-head compact-head"><h2>${fr ? "Catégories" : "Categories"}</h2></div>
+      <div class="section-head compact-head"><h2>${fr ? "Chercher par envie" : "Search by craving"}</h2></div>
       <nav class="boutique-cat-grid" aria-label="${fr ? "Catégories" : "Categories"}">${categories}</nav>
     </section>
     ${state.boutiqueCategory !== "Tous" ? `<section class="boutique-section reveal" id="boutiqueCategoryDishes">
@@ -3134,8 +3155,8 @@ function openWelcomeSheet() {
     <div class="welcome-logo">${logoSVG(64)}</div>
     <h2>${fr ? "Bienvenue sur Zangora" : "Welcome to Zangora"}</h2>
     <p class="muted">${fr
-      ? "Tous les goûts, les meilleurs prix. Tu peux commander sans compte, et si tu as un restaurant, c'est gratuit jusqu'au " + FREE_UNTIL + "."
-      : "Every taste, the best prices. You can order with no account, and restaurants join free until March 31, 2027."}</p>
+      ? "Tous les goûts, les meilleurs prix. Cherche quoi manger chez les restaurants près de toi et commande sans compte. Restaurant ? Ta boutique en ligne est gratuite jusqu'au " + FREE_UNTIL + "."
+      : "All tastes, the best prices. Search what to eat at restaurants near you and order with no account. Run a restaurant? Your online shop is free until March 31, 2027."}</p>
     <button class="btn primary full" id="welcomeSignup">${fr ? "S'inscrire gratuitement" : "Sign up for free"}</button>
     <button class="btn full" id="welcomeLogin">${fr ? "Se connecter" : "Log in"}</button>
     <button class="btn green full" id="welcomeRestaurant">🏪 ${fr ? "Je suis un restaurant" : "I run a restaurant"}</button>
@@ -3243,8 +3264,8 @@ function renderRestaurantForm(head, fr) {
           <option value="premium">Premium — 7 000 ${t("perMonth")}</option>
         </select></label>
       <p class="muted small">${fr
-        ? "Toutes les offres reçoivent les commandes directement dans Zangora, en retrait et en livraison si tu l'actives. Essentiel (gratuit jusqu'au " + FREE_UNTIL + ", puis 2 000 FCFA/mois) : 1 restaurant, menu, QR code, 20 plats, boutons Appeler / WhatsApp / Itinéraire. Choice (4 000 FCFA/mois) : plats illimités, offres flash, avis, statistiques de base, équipe de 2. Premium (7 000 FCFA/mois) : tout Choice, équipe de 5, statistiques avancées, mise en avant À la une, support prioritaire, plusieurs établissements. Le patron de Zangora valide les offres payantes."
-        : "Every plan receives orders directly in Zangora, for pickup and delivery if you enable it. Essentiel (free until March 31, 2027, then 2,000 FCFA/month): 1 restaurant, menu, QR code, 20 dishes, Call / WhatsApp / Directions buttons. Choice (4,000 FCFA/month): unlimited dishes, flash deals, reviews, basic statistics, team of 2. Premium (7,000 FCFA/month): all of Choice, team of 5, advanced statistics, featured listing, priority support, several locations. Paid plans are approved by the Zangora owner."}</p>
+        ? "Toutes les offres reçoivent les commandes directement dans Zangora, en retrait et en livraison si tu l'actives. Essentiel (gratuit jusqu'au " + FREE_UNTIL + ", puis 2 000 FCFA/mois) : 1 restaurant, boutique en ligne, 20 plats, commandes directes, QR code en plus pour les tables, boutons Appeler / WhatsApp / Itinéraire. Choice (4 000 FCFA/mois) : plats illimités, offres flash, avis, statistiques de base, équipe de 2. Premium (7 000 FCFA/mois) : tout Choice, équipe de 5, statistiques avancées, mise en avant À la une, support prioritaire, plusieurs établissements. Le patron de Zangora valide les offres payantes."
+        : "Every plan receives orders directly in Zangora, for pickup and delivery if you enable it. Essentiel (free until March 31, 2027, then 2,000 FCFA/month): 1 restaurant, online shop, 20 dishes, direct orders, QR code as an extra for tables, Call / WhatsApp / Directions buttons. Choice (4,000 FCFA/month): unlimited dishes, flash deals, reviews, basic statistics, team of 2. Premium (7,000 FCFA/month): all of Choice, team of 5, advanced statistics, featured listing, priority support, several locations. Paid plans are approved by the Zangora owner."}</p>
       <label style="display:flex;gap:8px;align-items:flex-start">
         <input type="checkbox" required style="width:auto;margin-top:3px">
         <span>${fr ? "J'accepte les conditions d'utilisation de Zangora."
@@ -3594,7 +3615,7 @@ function renderAccount() {
     <button class="acc-my-restaurant-card" data-nav-go="restaurant">
       <span class="acc-restaurant-icon" aria-hidden="true">🏪</span>
       <span><strong>${fr ? "Mon restaurant" : "My restaurant"}</strong>
-      <small>${esc(state.myRestaurant.name)} · ${fr ? "commandes, plats, horaires, QR code" : "orders, dishes, hours, QR code"}</small></span>
+      <small>${esc(state.myRestaurant.name)} · ${fr ? "boutique, plats, commandes, horaires" : "shop, dishes, orders, hours"}</small></span>
       ${state.newOrdersCount > 0 ? `<em class="orders-treat-badge" data-new-orders-badge>${state.newOrdersCount}</em>` : ""}
       <span class="acc-card-arrow" aria-hidden="true">›</span>
     </button>
@@ -3701,8 +3722,8 @@ function renderAccount() {
     <button class="acc-restaurant-card" data-nav-go="restaurant">
       <span class="acc-restaurant-icon" aria-hidden="true">🏪</span>
       <span><strong>${t("myRestaurant")}</strong>
-      <small>${esc(state.myRestaurant.name)} · ${fr ? "commandes, horaires, QR code, statistiques"
-                                                     : "orders, hours, QR code, statistics"}</small></span>
+      <small>${esc(state.myRestaurant.name)} · ${fr ? "commandes, plats, horaires, statistiques"
+                                                     : "orders, dishes, hours, statistics"}</small></span>
       <span class="acc-card-arrow" aria-hidden="true">›</span>
     </button>` : ""}
 
@@ -3906,8 +3927,8 @@ function openInfoSheet(kind) {
         L("Zangora ne te demandera jamais ton mot de passe Google, ton code de vérification, ta carte bancaire ni ton code secret Mobile Money. Le paiement Mobile Money va seulement au numéro affiché dans la confirmation de commande du restaurant. Méfie-toi de toute personne qui te demande de payer un autre numéro.",
           "Zangora will never ask for your Google password, verification code, bank card or Mobile Money secret code. Mobile Money payment goes only to the number shown in the restaurant's order confirmation. Beware of anyone asking you to pay a different number."), ""],
       info: ["ℹ️", "Informations",
-        L("Zangora — Tous les goûts, les meilleurs prix. Menus numériques et commande en ligne pour les restaurants du Burkina Faso, de Côte d'Ivoire et du Togo. Prix en FCFA, QR code, aucune application à installer. Restaurants : gratuit jusqu'au " + FREE_UNTIL + ", puis Essentiel 2 000, Choice 4 000, Premium 7 000 FCFA/mois.",
-          "Zangora — All tastes, the best prices. Digital menus and online ordering for restaurants in Burkina Faso, Côte d'Ivoire and Togo. Prices in FCFA, QR code, no app to install. Restaurants: free until March 31, 2027, then Essentiel 2,000, Choice 4,000, Premium 7,000 FCFA/month."),
+        L("Zangora — Tous les goûts, les meilleurs prix. Le magasin de repas en ligne : cherche quoi manger et commande chez les restaurants du Burkina Faso, de Côte d'Ivoire et du Togo. Prix en FCFA, retrait ou livraison, aucune application à installer. Restaurants : gratuit jusqu'au " + FREE_UNTIL + ", puis Essentiel 2 000, Choice 4 000, Premium 7 000 FCFA/mois.",
+          "Zangora — All tastes, the best prices. The online meal shop: search what to eat and order from restaurants in Burkina Faso, Côte d'Ivoire and Togo. Prices in FCFA, pickup or delivery, no app to install. Restaurants: free until March 31, 2027, then Essentiel 2,000, Choice 4,000, Premium 7,000 FCFA/month."),
         `<div class="row-gap"><button class="btn" data-legal="terms">${t("terms")}</button>
          <button class="btn" data-legal="privacy">${t("privacy")}</button></div>`]
     };
@@ -3964,18 +3985,18 @@ function openInfoSheet(kind) {
    à une fonction serveur (ex. Supabase Edge Function) qui garde la clé.
    Jamais de clé API dans le navigateur. */
 const ASSISTANT_QUESTIONS = {
-  fr: ["Quels plats sont en promo ?", "Quels restaurants sont ouverts ?",
-       "Comment commander ?", "Comment créer mon restaurant ?",
-       "C'est gratuit jusqu'à quand ?", "Comment scanner le QR code ?",
+  fr: ["Je cherche quoi manger", "Quels restaurants sont ouverts près de moi ?",
+       "Quels plats sont en promo ?", "Comment commander ?",
+       "Comment créer mon restaurant ?", "C'est gratuit jusqu'à quand ?",
        "Livraison ou retrait ?", "Les coupons, ça marche ?",
        "Quels quartiers à Ouagadougou ?",
        "Comment ajouter une vidéo à mon plat ?",
        "Comment publier mes plats avec Muse ?",
        "Comment voir ou changer mon email ?",
        "Comment payer ma commande ?"],
-  en: ["Which dishes are on offer?", "Which restaurants are open?",
-       "How do I order?", "How do I create my restaurant?",
-       "Free until when?", "How do I scan the QR code?",
+  en: ["I am looking for something to eat", "Which restaurants are open near me?",
+       "Which dishes are on offer?", "How do I order?",
+       "How do I create my restaurant?", "Free until when?",
        "Delivery or pickup?", "Do coupons work?",
        "Which neighbourhoods in Ouagadougou?",
        "How do I add a video to my dish?",
@@ -4015,8 +4036,8 @@ async function askAssistant(question) {
   });
 
   if (has(" bonjour", " salut", " bonsoir", " hello", " hi ") && q.trim().split(/\s+/).length <= 3) {
-    return { text: L("Bonjour ! Je suis l'assistant Zangora. Demande-moi un plat, une promo, un restaurant ouvert, ou comment commander.",
-                     "Hello! I am the Zangora assistant. Ask me for a dish, a deal, an open restaurant, or how to order."),
+    return { text: L("Bonjour ! Je suis l'assistant Zangora. Dis-moi ce que tu cherches à manger, ou demande un restaurant ouvert près de toi.",
+                     "Hello! I am the Zangora assistant. Tell me what you feel like eating, or ask for an open restaurant near you."),
              buttons: [] };
   }
   if (has("merci", "thank")) {
@@ -4030,8 +4051,8 @@ async function askAssistant(question) {
   }
   if (has("gratuit", "free until", "essentiel", "choice", "premium", "abonnement", "subscription") &&
       !has("plat", "dish", "poulet", "riz", "poisson", "burger", "pizza")) {
-    return { text: L(`Tous les restaurants reçoivent les commandes directement dans Zangora, même en Essentiel gratuit, en retrait et en livraison si le restaurant l'active. Essentiel est gratuit jusqu'au ${FREE_UNTIL}, puis 2 000 FCFA/mois : 1 restaurant, menu numérique, QR code, 20 plats et boutons de contact. Choice, 4 000 FCFA/mois : plats illimités, offres flash, avis, statistiques de base et équipe de 2. Premium, 7 000 FCFA/mois : tout Choice, équipe de 5, statistiques avancées, mise en avant À la une, support prioritaire et plusieurs établissements. Pour les clients, on commande directement dans l'application, sans compte, et on paie le restaurant à la réception.`,
-                     `Every restaurant receives orders directly in Zangora, even on the free Essentiel plan, for pickup and delivery if the restaurant enables it. Essentiel is free until March 31, 2027, then 2,000 FCFA/month: 1 restaurant, digital menu, QR code, 20 dishes and contact buttons. Choice, 4,000 FCFA/month: unlimited dishes, flash deals, reviews, basic statistics and a team of 2. Premium, 7,000 FCFA/month: all of Choice, team of 5, advanced statistics, featured listing, priority support and several locations. Customers order directly in the app, with no account, and pay the restaurant on receipt.`),
+    return { text: L(`Tous les restaurants reçoivent les commandes directement dans Zangora, même en Essentiel gratuit, en retrait et en livraison si le restaurant l'active. Essentiel est gratuit jusqu'au ${FREE_UNTIL}, puis 2 000 FCFA/mois : 1 restaurant, boutique en ligne pour tes plats, 20 plats, commandes directes et QR code en plus pour tes tables. Choice, 4 000 FCFA/mois : plats illimités, offres flash, avis, statistiques de base et équipe de 2. Premium, 7 000 FCFA/mois : tout Choice, équipe de 5, statistiques avancées, mise en avant À la une, support prioritaire et plusieurs établissements. Pour les clients, on commande directement dans l'application, sans compte, et on paie le restaurant à la réception.`,
+                     `Every restaurant receives orders directly in Zangora, even on the free Essentiel plan, for pickup and delivery if the restaurant enables it. Essentiel is free until March 31, 2027, then 2,000 FCFA/month: 1 restaurant, online shop for your dishes, 20 dishes, direct orders and a QR code as an extra for your tables. Choice, 4,000 FCFA/month: unlimited dishes, flash deals, reviews, basic statistics and a team of 2. Premium, 7,000 FCFA/month: all of Choice, team of 5, advanced statistics, featured listing, priority support and several locations. Customers order directly in the app, with no account, and pay the restaurant on receipt.`),
              buttons: [createBtn] };
   }
   if (has("muse") || (has("envoyer", "send") && has("plat", "plats", "produit", "produits", "dish", "dishes", "photo"))) {
@@ -4055,13 +4076,13 @@ async function askAssistant(question) {
   if (has("creer mon restaurant", "creer un restaurant", "create my restaurant", "create a restaurant",
           "inscription restaurant", "devenir restaurant", "ouvrir mon restaurant", "je suis un restaurant",
           "publier mes plats", "publish my dishes", "ajouter un plat", "add a dish")) {
-    return { text: L(`C'est simple et gratuit jusqu'au ${FREE_UNTIL} : Compte → « Je suis un restaurant », connecte-toi avec Google ou ton email, remplis les informations de ton restaurant, publie tes plats avec photos et prix dans « Mes plats publiés », puis affiche ton QR code. Tu peux envoyer tes plats à Muse avec photo, nom et prix, et il t'aide à les publier un par un. Les clients scannent, voient ton menu et commandent sans application.`,
-                     `It is simple and free until March 31, 2027: Account → “I run a restaurant”, sign in with Google or your email, fill in your restaurant details, publish your dishes with photos and prices in “My published dishes”, then display your QR code. You can send your dishes to Muse with a photo, name and price, and it will help you publish them one by one. Customers scan, see your menu and order with no app.`),
+    return { text: L(`C'est simple et gratuit jusqu'au ${FREE_UNTIL} : Compte → « Je suis un restaurant », connecte-toi avec Google ou ton email, remplis les informations de ton restaurant, publie tes plats avec photos et prix dans « Mes plats publiés » : ta boutique en ligne est ouverte, les clients trouvent tes plats dans le magasin Zangora et commandent directement, sans compte. Le QR code vient en plus, pour tes tables et ton comptoir. Tu peux envoyer tes plats à Muse avec photo, nom et prix, et il t'aide à les publier un par un.`,
+                     `It is simple and free until March 31, 2027: Account → “I run a restaurant”, sign in with Google or your email, fill in your restaurant details, publish your dishes with photos and prices in “My published dishes”: your online shop is open, customers find your dishes in the Zangora shop and order directly, with no account. The QR code is an extra, for your tables and counter. You can send your dishes to Muse with a photo, name and price, and it will help you publish them one by one.`),
              buttons: [createBtn] };
   }
   if (has("scanner", "scan", "qr code", "qr")) {
-    return { text: L("Appuie sur le grand bouton vert Scanner en bas, autorise la caméra et vise le QR code affiché dans le restaurant : son menu s'ouvre aussitôt. Sans caméra, tu peux aussi chercher le restaurant par son nom juste en dessous.",
-                     "Tap the big green Scan button at the bottom, allow the camera and point at the QR code shown in the restaurant: its menu opens right away. Without a camera, you can also search for the restaurant by name just below."),
+    return { text: L("Le QR code est un petit raccourci : appuie sur Scanner en bas, autorise la caméra et vise le QR code sur la table ou au comptoir, la boutique du restaurant s'ouvre. Mais tu n'en as pas besoin pour commander : cherche ton plat sur l'accueil ou dans Boutique.",
+                     "The QR code is a small shortcut: tap Scan at the bottom, allow the camera and point at the QR code on the table or counter, the restaurant shop opens. But you do not need it to order: search your dish on the home page or in Shop."),
              buttons: [btn(L("Ouvrir le scanner", "Open the scanner"), "scan")] };
   }
   if (has("suivi", "suivre", "track", "code de commande", "ma commande", "my order", "commande est ou")) {
@@ -4184,7 +4205,7 @@ async function askAssistant(question) {
     if (!open.length) return { text: L("Aucun restaurant n'est ouvert en ce moment. Leurs horaires sont affichés sur chaque boutique.",
                                         "No restaurant is open right now. Opening hours are shown on each shop."),
                                 buttons: [discoverBtn] };
-    return { text: L("Restaurants ouverts en ce moment :\n", "Restaurants open right now:\n") +
+    return { text: L("Restaurants ouverts en ce moment, choisis ton quartier en haut pour ceux près de toi :\n", "Restaurants open right now, pick your area at the top for those near you:\n") +
               open.slice(0, 6).map(assistantRestLine).join("\n"),
              buttons: [discoverBtn] };
   }
@@ -4255,8 +4276,8 @@ async function askAssistant(question) {
               state.dishes.slice(0, 6).map(assistantDishLine).join("\n"),
              buttons: [btn(L("Voir les plats", "See dishes"), "home")] };
   }
-  return { text: L("Je réponds seulement sur les repas, les restaurants, les commandes et Zangora. Essaie par exemple : « Quels plats sont en promo ? » ou « Quels restaurants sont ouverts ? »",
-                   "I only answer about meals, restaurants, orders and Zangora. Try for example: “Which dishes are on offer?” or “Which restaurants are open?”"),
+  return { text: L("Je réponds seulement sur les repas, les restaurants, les commandes et Zangora. Essaie par exemple : « Je cherche quoi manger » ou « Quels restaurants sont ouverts près de moi ? »",
+                   "I only answer about meals, restaurants, orders and Zangora. Try for example: “I am looking for something to eat” or “Which restaurants are open near me?”"),
            buttons: [] };
 }
 
@@ -4582,7 +4603,7 @@ async function renderRestaurant() {
       </form>`)}
 
     ${accSection("qr", fr ? "QR code et Mon affiche QR" : "QR code and my QR poster",
-      fr ? "Ton QR code et Mon affiche QR à imprimer" : "Your QR code and printable poster", `
+      fr ? "En plus, pour tes tables et ton comptoir : affiche à imprimer" : "As an extra, for your tables and counter: printable poster", `
       <div class="qr-box"><img src="${qrImgURL(r)}" alt="QR code ${esc(r.name)}">
         <p class="muted small">${fr ? "Les clients scannent, voient ton menu et commandent." : "Customers scan, see your menu and order."}</p></div>
       <div class="poster" id="posterBox">
@@ -4605,7 +4626,7 @@ async function renderRestaurant() {
       ${Object.entries(PLANS).map(([key, p]) => `<div class="kv">
         <span><strong>${p.name}</strong><br><span class="muted small">${
           key === "essentiel"
-            ? (fr ? "1 restaurant, menu, QR code, 20 plats, commandes directes retrait et livraison, Appeler / WhatsApp / Itinéraire" : "1 restaurant, menu, QR code, 20 dishes, direct pickup and delivery orders, Call / WhatsApp / Directions")
+            ? (fr ? "1 restaurant, boutique en ligne, 20 plats, commandes directes retrait et livraison, QR code en plus, Appeler / WhatsApp / Itinéraire" : "1 restaurant, online shop, 20 dishes, direct pickup and delivery orders, QR code as an extra, Call / WhatsApp / Directions")
             : key === "choice"
             ? (fr ? "Plats illimités, commandes directes, offres flash, avis, statistiques de base, équipe de 2" : "Unlimited dishes, direct orders, flash deals, reviews, basic statistics, team of 2")
             : (fr ? "Tout Choice, équipe de 5, statistiques avancées, mise en avant À la une, support prioritaire, plusieurs établissements" : "All of Choice, team of 5, advanced statistics, featured listing, priority support, several locations")
@@ -6086,10 +6107,10 @@ function openAdminOrder(id) {
 /* ---------- Aide, FAQ, pages légales ---------- */
 const FAQ = {
   fr: [
+    ["Zangora, c'est quoi ?",
+     "Zangora est un magasin de repas en ligne : tu rentres, tu cherches quoi manger par envie, catégorie, quartier ou prix, tu vois les restaurants ouverts près de toi, et tu commandes directement en retrait ou en livraison, sans compte. Le QR code n'est qu'un petit raccourci en plus, quand tu es déjà dans un restaurant."],
     ["Comment commander sans compte ?",
-     "On commande directement dans Zangora, pour tous les restaurants, même ceux en offre gratuite : choisis un plat, ajoute-le au panier, appuie sur Commander, écris ton nom, ton numéro WhatsApp et ton adresse si c'est une livraison. Tu reçois un code ZG-XXXX et tu paies le restaurant à la réception."],
-    ["Comment scanner le QR code d'un restaurant ?",
-     "Appuie sur le bouton vert Scanner en bas, pointe la caméra vers le QR code sur la table ou l'affiche du restaurant. Sa boutique s'ouvre directement."],
+     "On commande directement dans Zangora, pour tous les restaurants, même ceux en offre gratuite : choisis un plat sur l'accueil ou dans Boutique, ajoute-le au panier, appuie sur Commander, écris ton nom, ton numéro WhatsApp et ton adresse si c'est une livraison. Tu reçois un code ZG-XXXX et tu paies le restaurant à la réception."],
     ["La livraison est-elle gratuite ? Comment le livreur me trouve ?",
      "Non, pas automatiquement : chaque restaurant fixe son prix de livraison, par exemple 500, 1 000 ou 1 500 FCFA, ou gratuite s'il le choisit. Dans le panier, choisis Récupérer moi-même (0 FCFA) ou Livraison (le prix du restaurant s'ajoute au total avant de confirmer). Si le prix ne te convient pas, appuie sur Récupérer moi-même, la livraison disparaît du total. En livraison, écris ton quartier et un repère, et partage ta position si tu peux : le livreur appuie sur Itinéraire, Google Maps le guide jusqu'à toi, il t'appelle en arrivant, et tu paies produits + livraison à la réception. Zangora ne prend rien sur la livraison."],
     ["Je suis un restaurant, comment régler mon prix de livraison ?",
@@ -6101,7 +6122,7 @@ const FAQ = {
     ["Comment suivre ma commande ?",
      "Après la commande, garde ton code (ex. ZG-8K2P). Dans « Mes commandes », tu vois l'avancement selon ton choix. Retrait : reçue, confirmée, prête à récupérer, récupérée. Livraison : reçue, confirmée, en livraison, livrée. La préparation n'est jamais obligatoire. Quand tu as ta commande, appuie sur « Confirmer la réception »."],
     ["Je suis un restaurant, comment commencer ?",
-     "Compte → Je suis un restaurant → S'inscrire. Connecte-toi avec Google ou ton email, remplis les informations de ton restaurant, publie tes plats avec photos et prix, puis télécharge ton affiche QR. C'est gratuit jusqu'au " + FREE_UNTIL + "."],
+     "Compte → Je suis un restaurant → S'inscrire. Connecte-toi avec Google ou ton email, remplis les informations de ton restaurant, publie tes plats avec photos et prix : ta boutique en ligne est ouverte dans le magasin Zangora et tu reçois tes commandes directes. Le QR code et l'affiche viennent en plus, pour tes tables. C'est gratuit jusqu'au " + FREE_UNTIL + "."],
     ["Comment publier mes plats ?",
      "Dans ton espace restaurant, section « Mes plats publiés », appuie sur le grand bouton « Ajouter un plat » en haut : photo ou vidéo courte, nom, prix en FCFA, catégorie, puis « Publier mon plat ». « Voir mon plat » te montre le plat comme tes clients le voient."],
     ["Puis-je envoyer mes plats à Muse pour les publier ?",
@@ -6109,17 +6130,19 @@ const FAQ = {
     ["Comment voir ou changer l'email de mon compte ?",
      "Connecte-toi, puis regarde dans Compte sous ton nom, ou dans Paramètres → « Mon compte » → Email. Pour changer, appuie sur « Changer mon email » : un email de confirmation partira à la nouvelle adresse, et l'ancien email reste valable jusqu'à la confirmation."],
     ["Combien de plats puis-je publier gratuitement ?",
-     "Avec l'offre Essentiel, gratuite jusqu'au " + FREE_UNTIL + " puis 2 000 FCFA/mois : 1 restaurant, 20 plats, menu numérique, QR code, commandes directes en retrait et livraison, et boutons Appeler / WhatsApp / Itinéraire. Choice (4 000 FCFA/mois) ajoute les plats illimités, les offres flash, les avis, les statistiques de base et une équipe de 2. Premium (7 000 FCFA/mois) ajoute une équipe de 5, les statistiques avancées, la mise en avant À la une, le support prioritaire et plusieurs établissements."],
+     "Avec l'offre Essentiel, gratuite jusqu'au " + FREE_UNTIL + " puis 2 000 FCFA/mois : 1 restaurant, 20 plats, boutique en ligne, commandes directes, QR code en plus pour les tables, en retrait et livraison, et boutons Appeler / WhatsApp / Itinéraire. Choice (4 000 FCFA/mois) ajoute les plats illimités, les offres flash, les avis, les statistiques de base et une équipe de 2. Premium (7 000 FCFA/mois) ajoute une équipe de 5, les statistiques avancées, la mise en avant À la une, le support prioritaire et plusieurs établissements."],
     ["Les coupons et réductions fonctionnent-ils ?",
      "Pas encore. Les coupons arrivent bientôt sur Zangora. Seuls les prix barrés décidés par le restaurant lui-même sont de vraies promotions."],
+    ["Et le QR code, à quoi il sert ?",
+     "C'est un petit raccourci en plus : si tu es déjà dans un restaurant, appuie sur Scanner en bas et vise le QR code sur la table ou au comptoir, sa boutique s'ouvre directement. Pour commander depuis chez toi, pas besoin de QR code : cherche ton plat dans le magasin."],
     ["Comment changer la langue ?",
      "Appuie sur le bouton globe FR/EN en haut de l'écran. Le français est la langue par défaut, l'anglais est disponible."]
   ],
   en: [
+    ["What is Zangora?",
+     "Zangora is an online meal shop: you come in, search what to eat by craving, category, area or price, see restaurants open near you, and order directly for pickup or delivery, with no account. The QR code is only a small extra shortcut, when you are already in a restaurant."],
     ["How do I order with no account?",
-     "You order directly in Zangora, from every restaurant, even those on the free plan: pick a dish, add it to the cart, tap Order, write your name, your WhatsApp number and your address for delivery. You get a ZG-XXXX code and pay the restaurant on receipt."],
-    ["How do I scan a restaurant QR code?",
-     "Tap the green Scan button at the bottom and point the camera at the QR code on the table or the restaurant poster. Its shop opens right away."],
+     "You order directly in Zangora, from every restaurant, even those on the free plan: pick a dish on the home page or in Shop, add it to the cart, tap Order, write your name, your WhatsApp number and your address for delivery. You get a ZG-XXXX code and pay the restaurant on receipt."],
     ["Is delivery free? How does the rider find me?",
      "No, not automatically: each restaurant sets its own delivery price, for example 500, 1,000 or 1,500 FCFA, or free if it chooses. In the cart, choose Pick it up myself (0 FCFA) or Delivery (the restaurant's price is added to the total before you confirm). If the price does not suit you, tap Pick it up myself and delivery leaves the total. For delivery, write your neighbourhood and a landmark, and share your location if you can: the rider taps Directions, Google Maps guides them to you, they call you on arrival, and you pay items + delivery on receipt. Zangora takes nothing from the delivery fee."],
     ["I run a restaurant, how do I set my delivery price?",
@@ -6131,7 +6154,7 @@ const FAQ = {
     ["How do I track my order?",
      "Keep your code after ordering (e.g. ZG-8K2P). In “My orders” you see the progress for your choice. Pickup: received, confirmed, ready for pickup, picked up. Delivery: received, confirmed, out for delivery, delivered. Preparation is never compulsory. When you have your order, tap “Confirm receipt”."],
     ["I run a restaurant, how do I start?",
-     "Account → I run a restaurant → Sign up. Log in with Google or your email, fill in your restaurant details, publish your dishes with photos and prices, then download your QR poster. It is free until March 31, 2027."],
+     "Account → I run a restaurant → Sign up. Log in with Google or your email, fill in your restaurant details, publish your dishes with photos and prices: your online shop is open in the Zangora shop and you receive direct orders. The QR code and poster are extras, for your tables. It is free until March 31, 2027."],
     ["How do I publish my dishes?",
      "In your restaurant space, “My published dishes” section, tap the big “Add a dish” button at the top: photo or short video, name, price in FCFA, category, then “Publish my dish”. “View” shows the dish exactly as your customers see it."],
     ["Can I send my dishes to Muse to publish them?",
@@ -6139,9 +6162,11 @@ const FAQ = {
     ["How do I see or change my account email?",
      "Log in, then look in Account under your name, or in Settings → “My account” → Email. To change it, tap “Change my email”: a confirmation email will be sent to the new address, and the old email stays valid until confirmation."],
     ["How many dishes can I publish for free?",
-     "With the Essentiel plan, free until March 31, 2027 then 2,000 FCFA/month: 1 restaurant, 20 dishes, digital menu, QR code, direct pickup and delivery orders, and Call / WhatsApp / Directions buttons. Choice (4,000 FCFA/month) adds unlimited dishes, flash deals, reviews, basic statistics and a team of 2. Premium (7,000 FCFA/month) adds a team of 5, advanced statistics, featured listing, priority support and several locations."],
+     "With the Essentiel plan, free until March 31, 2027 then 2,000 FCFA/month: 1 restaurant, 20 dishes, online shop, direct pickup and delivery orders, and Call / WhatsApp / Directions buttons. Choice (4,000 FCFA/month) adds unlimited dishes, flash deals, reviews, basic statistics and a team of 2. Premium (7,000 FCFA/month) adds a team of 5, advanced statistics, featured listing, priority support and several locations."],
     ["Do coupons and discounts work?",
      "Not yet. Coupons are coming soon on Zangora. Only crossed-out prices set by the restaurant itself are real promotions."],
+    ["What is the QR code for?",
+     "It is a small extra shortcut: if you are already in a restaurant, tap Scan at the bottom and point at the QR code on the table or counter, its shop opens right away. To order from home, no QR code needed: search your dish in the shop."],
     ["How do I change the language?",
      "Tap the FR/EN globe button at the top of the screen. French is the default language, English is available."]
   ]
@@ -6161,17 +6186,17 @@ function openLegal(kind) {
       <p class="muted" style="margin-top:10px">${fr ? "Support bientôt disponible." : "Support coming soon."}</p>`;
   } else if (kind === "terms") {
     body = fr ? `<div class="legal-text"><h2>Conditions d'utilisation</h2>
-      <p>Zangora met en relation les clients et les restaurants du Burkina Faso, de Côte d'Ivoire et du Togo. Le client consulte le menu, commande en retrait ou en livraison, et paie directement le restaurant. Zangora ne vend pas de repas et ne touche pas l'argent des commandes.</p>
+      <p>Zangora met en relation les clients et les restaurants du Burkina Faso, de Côte d'Ivoire et du Togo. Le client cherche quoi manger dans le magasin, commande en retrait ou en livraison, et paie directement le restaurant. Zangora ne vend pas de repas et ne touche pas l'argent des commandes.</p>
       <h3>Restaurants</h3>
-      <p>Chaque restaurant est responsable de ses plats, de ses prix, de ses photos et de ses horaires. Toutes les offres, y compris Essentiel, reçoivent les commandes directement dans Zangora, en retrait et en livraison si le restaurant l'active. L'offre Essentiel est gratuite jusqu'au ${FREE_UNTIL}, puis 2 000 FCFA/mois : 1 restaurant, 20 plats, menu, QR code et boutons de contact. Choice coûte 4 000 FCFA/mois et ajoute les plats illimités, les offres flash, les avis, les statistiques de base et une équipe de 2. Premium coûte 7 000 FCFA/mois et ajoute une équipe de 5, les statistiques avancées, la mise en avant À la une, le support prioritaire et plusieurs établissements.</p>
+      <p>Chaque restaurant est responsable de ses plats, de ses prix, de ses photos et de ses horaires. Toutes les offres, y compris Essentiel, reçoivent les commandes directement dans Zangora, en retrait et en livraison si le restaurant l'active. L'offre Essentiel est gratuite jusqu'au ${FREE_UNTIL}, puis 2 000 FCFA/mois : 1 restaurant, 20 plats, boutique en ligne, commandes directes, QR code en plus pour les tables et boutons de contact. Choice coûte 4 000 FCFA/mois et ajoute les plats illimités, les offres flash, les avis, les statistiques de base et une équipe de 2. Premium coûte 7 000 FCFA/mois et ajoute une équipe de 5, les statistiques avancées, la mise en avant À la une, le support prioritaire et plusieurs établissements.</p>
       <h3>Commandes et prix</h3>
       <p>Les prix affichés sont ceux du restaurant, en FCFA. Les frais de livraison éventuels sont fixés par le restaurant. Le client paie directement le restaurant : en espèces à la réception, au comptoir ou au livreur, ou par Mobile Money au numéro de réception réglé par le restaurant. Zangora ne garde jamais l'argent des commandes. Les coupons et bonus ne fonctionnent pas encore ; seuls les prix barrés décidés par le restaurant sont des promotions.</p>
       <h3>Bon usage</h3>
       <p>Les fausses commandes, les faux avis et les contenus trompeurs peuvent entraîner la fermeture du compte ou de la boutique par le patron de Zangora.</p></div>`
     : `<div class="legal-text"><h2>Terms of use</h2>
-      <p>Zangora connects customers with restaurants in Burkina Faso, Côte d'Ivoire and Togo. Customers browse the menu, order for pickup or delivery, and pay the restaurant directly. Zangora does not sell meals and never touches order money.</p>
+      <p>Zangora connects customers with restaurants in Burkina Faso, Côte d'Ivoire and Togo. Customers search what to eat in the shop, order for pickup or delivery, and pay the restaurant directly. Zangora does not sell meals and never touches order money.</p>
       <h3>Restaurants</h3>
-      <p>Each restaurant is responsible for its dishes, prices, photos and opening hours. Every plan, including Essentiel, receives orders directly in Zangora, for pickup and delivery if the restaurant enables it. The Essentiel plan is free until March 31, 2027, then 2,000 FCFA/month: 1 restaurant, 20 dishes, menu, QR code and contact buttons. Choice costs 4,000 FCFA/month and adds unlimited dishes, flash deals, reviews, basic statistics and a team of 2. Premium costs 7,000 FCFA/month and adds a team of 5, advanced statistics, featured listing, priority support and several locations.</p>
+      <p>Each restaurant is responsible for its dishes, prices, photos and opening hours. Every plan, including Essentiel, receives orders directly in Zangora, for pickup and delivery if the restaurant enables it. The Essentiel plan is free until March 31, 2027, then 2,000 FCFA/month: 1 restaurant, 20 dishes, online shop, direct orders, QR code as an extra for tables and contact buttons. Choice costs 4,000 FCFA/month and adds unlimited dishes, flash deals, reviews, basic statistics and a team of 2. Premium costs 7,000 FCFA/month and adds a team of 5, advanced statistics, featured listing, priority support and several locations.</p>
       <h3>Orders and prices</h3>
       <p>Prices shown are the restaurant's own prices, in FCFA. Any delivery fee is set by the restaurant. The customer pays the restaurant directly: in cash on receipt, at the counter or to the rider, or by Mobile Money to the receiving number set by the restaurant. Zangora never holds order money. Coupons and bonuses do not work yet; only crossed-out prices set by the restaurant are promotions.</p>
       <h3>Fair use</h3>
@@ -6324,8 +6349,8 @@ function updateRotatingText(reset) {
   const el = $("#rotatingText");
   if (!el) return;
   const lines = state.lang === "en"
-    ? ["All tastes, the best prices.", "Free until March 31, 2027"]
-    : ["Tous les goûts, les meilleurs prix.", "Gratuit jusqu'au 31 mars 2027"];
+    ? ["Find your meal, order near you", "All tastes, the best prices.", "Restaurants: free until March 31, 2027"]
+    : ["Trouve ton repas, commande près de chez toi", "Tous les goûts, les meilleurs prix.", "Restaurants : gratuit jusqu'au 31 mars 2027"];
   if (reset) rotatingIndex = 0;
   el.classList.add("rotating-out");
   setTimeout(() => {
