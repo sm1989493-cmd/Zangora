@@ -1548,3 +1548,29 @@ body.quartier-locked{overflow:hidden}
   .delivery-how{background:#10251b;border-color:#1d4a34}
   .rest-order-address{background:#10251b;color:#d7f2e3}
 }
+
+/* ---------- Paiement : à la réception ou Mobile Money direct ---------- */
+.checkout-pay-mode{margin-top:10px}
+.checkout-mobile{margin-top:12px;padding:13px 14px;border:1px solid #ffe1c2;
+  border-radius:16px;background:#fff8f1;color:#3d2a12}
+.checkout-mobile .muted{color:#6b5636}
+.checkout-pay-number{display:flex;align-items:center;justify-content:space-between;
+  gap:12px;margin:10px 0;padding:12px;border-radius:14px;background:#fff;
+  border:1px solid #f3e2cd;color:#262626}
+.pay-number{font-size:21px;letter-spacing:.4px;color:var(--red);word-break:break-all}
+.checkout-mobile input{background:#fff!important;color:#262626!important}
+.order-payment{display:flex;flex-direction:column;gap:6px;margin:10px 0;
+  padding:12px 14px;border-radius:15px;font-size:13.5px;line-height:1.55;
+  border:1px solid #ffe1c2;background:#fff8f1;color:#5c3a12}
+.order-payment strong{font-size:15px}
+.order-payment.is-confirmed{border-color:#cdeedd;background:#f2fbf6;color:#173d2c}
+.order-payment.is-cash{border-color:#e8e8e8;background:#fafafa;color:#333}
+.order-payment .btn{margin-top:4px;min-height:50px;font-weight:750}
+@media (prefers-color-scheme:dark){
+  .checkout-mobile{background:#2a1d0e;border-color:#5c3a12;color:#ffe9d2}
+  .checkout-mobile .muted{color:#e8cfae}
+  .checkout-pay-number{background:#fff;color:#262626}
+  .order-payment{background:#fff8f1;color:#5c3a12}
+  .order-payment.is-confirmed{background:#f2fbf6;color:#173d2c}
+  .order-payment.is-cash{background:#fafafa;color:#333}
+}

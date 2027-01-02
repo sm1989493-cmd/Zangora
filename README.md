@@ -142,6 +142,27 @@ dans Commandes du jour, bouton **🧭 Itinéraire** vers le client,
 Appeler, WhatsApp, et total à recevoir = produits + livraison,
 payé à la réception. Zangora ne prend rien sur la livraison.
 
+## Paiement : à la réception ou Mobile Money direct
+
+Deux façons de payer, toujours directement au restaurant, sans argent
+qui passe par Zangora. **Payer à la réception** : espèces au comptoir
+en retrait, ou au livreur en livraison, et le livreur remet l'argent
+au restaurant. **Payer maintenant par Mobile Money** : le restaurant
+règle ses numéros de réception Orange Money, Moov Money et/ou Wave
+dans **Mon restaurant → Paiement** (nom du titulaire optionnel, jamais
+de code secret). À la confirmation, le client choisit, copie le numéro,
+envoie le montant exact produits + livraison, écrit le code de l'envoi
+ou son numéro d'expéditeur, puis confirme. La commande arrive avec la
+mention « paiement Mobile Money à vérifier » et la référence ; le
+restaurant vérifie son Mobile Money et appuie sur **✓ Paiement reçu**
+avant de préparer ou d'envoyer en livraison, avec un avertissement si
+le paiement n'est pas encore confirmé. Sans numéro réglé, seul le
+paiement à la réception est proposé. Aucun SQL à exécuter : les numéros
+vivent dans la description existante avec un marqueur, comme les
+quartiers livrés, et le mode de paiement dans la note de la commande.
+Plus tard, quand Zangora sera grand, paiement intégré officiel
+Orange / Moov / Wave.
+
 ## Suivi tolérant (une fois, dans Supabase)
 
 Le site essaie déjà les variantes du numéro, donc le suivi marche

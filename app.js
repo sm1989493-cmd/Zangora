@@ -715,20 +715,132 @@ function deliveryLabel(r) {
    On le retire de la description affichée et on le montre dans la
    carte Livraison de la boutique. */
 const DELIVERY_ZONES_MARKER = "🛵 Quartiers livrés :";
+/* Paiement Mobile Money : les numéros de réception du restaurant sont
+   rangés dans la description existante avec un marqueur, comme les
+   quartiers livrés. Aucune colonne nouvelle, aucun SQL à exécuter.
+   L'argent va directement du client au restaurant : Zangora ne garde
+   jamais l'argent et ne demande jamais de code secret. */
+const PAYMENT_MARKER = "📱 Paiement Mobile Money :";
+const PAYMENT_OPERATORS = [
+  { key: "orange", label: "Orange Money" },
+  { key: "moov", label: "Moov Money" },
+  { key: "wave", label: "Wave" }
+];
+function descriptionLine(desc, marker) {
+  const line = String(desc || "").split("\n")
+    .find((x) => x.trim().startsWith(marker));
+  return line ? line.trim().slice(marker.length).trim() : "";
+}
 function deliveryZonesOf(r) {
-  const desc = String((r && r.description) || "");
-  const line = desc.split("\n").find((x) => x.trim().startsWith(DELIVERY_ZONES_MARKER));
-  return line ? line.trim().slice(DELIVERY_ZONES_MARKER.length).trim() : "";
+  return descriptionLine(r && r.description, DELIVERY_ZONES_MARKER);
+}
+function cleanPaymentNumber(raw) {
+  const text = String(raw || "").trim().replace(/[^+\d]/g, "");
+  const digits = text.replace(/\D/g, "");
+  if (digits.length < 8 || digits.length > 15) return "";
+  return (text.startsWith("+") ? "+" : "") + digits;
+}
+function paymentInfoOf(r) {
+  const raw = descriptionLine(r && r.description, PAYMENT_MARKER);
+  const info = { orange: "", moov: "", wave: "", holder: "" };
+  raw.split("|").map((x) => x.trim()).filter(Boolean).forEach((part) => {
+    const op = PAYMENT_OPERATORS.find((o) =>
+      part.toLowerCase().startsWith(o.label.toLowerCase()));
+    if (op) info[op.key] = cleanPaymentNumber(part.slice(op.label.length));
+    else if (/^titulaire\s*:/i.test(part))
+      info.holder = part.replace(/^titulaire\s*:\s*/i, "").trim().slice(0, 80);
+  });
+  info.methods = PAYMENT_OPERATORS
+    .map((o) => ({ ...o, number: info[o.key] }))
+    .filter((o) => o.number);
+  info.has = info.methods.length > 0;
+  return info;
+}
+function paymentLine(info) {
+  if (!info) return "";
+  const parts = PAYMENT_OPERATORS
+    .map((o) => ({ ...o, number: cleanPaymentNumber(info[o.key]) }))
+    .filter((o) => o.number)
+    .map((o) => o.label + " " + o.number);
+  const holder = String(info.holder || "").trim().replace(/[|\n]/g, " ").slice(0, 80);
+  if (parts.length && holder) parts.push("Titulaire : " + holder);
+  return parts.length ? PAYMENT_MARKER + " " + parts.join(" | ") : "";
 }
 function cleanRestaurantDescription(desc) {
   return String(desc || "").split("\n")
-    .filter((x) => !x.trim().startsWith(DELIVERY_ZONES_MARKER))
+    .filter((x) => !x.trim().startsWith(DELIVERY_ZONES_MARKER) &&
+                   !x.trim().startsWith(PAYMENT_MARKER))
     .join("\n").trim();
 }
-function withDeliveryZones(desc, zones) {
+function buildRestaurantDescription(desc, zones, payment) {
   const clean = cleanRestaurantDescription(desc);
   const z = String(zones || "").trim().replace(/\s*\n\s*/g, ", ").slice(0, 300);
-  return [clean, z ? DELIVERY_ZONES_MARKER + " " + z : ""].filter(Boolean).join("\n") || null;
+  return [clean,
+    z ? DELIVERY_ZONES_MARKER + " " + z : "",
+    paymentLine(payment)].filter(Boolean).join("\n") || null;
+}
+function withDeliveryZones(desc, zones) {
+  return buildRestaurantDescription(desc, zones,
+    paymentInfoOf({ description: desc }));
+}
+function withPaymentInfo(desc, payment) {
+  return buildRestaurantDescription(desc,
+    deliveryZonesOf({ description: desc }), payment);
+}
+function paymentInfoHTML(r, fr) {
+  const info = paymentInfoOf(r);
+  if (!info.has) return `<div class="delivery-info is-pickup-only">
+    <strong>💵 ${fr ? "Payer à la réception" : "Pay on receipt"}</strong>
+    <span>${fr
+      ? "Tu paies en espèces au comptoir en retrait, ou au livreur quand il arrive. Le livreur remet l'argent au restaurant."
+      : "You pay in cash at the counter on pickup, or to the rider when they arrive. The rider gives the money to the restaurant."}</span></div>`;
+  return `<div class="delivery-info payment-info">
+    <strong>💵 ${fr ? "Payer à la réception" : "Pay on receipt"} · 📱 Mobile Money</strong>
+    <span>${fr
+      ? "Deux façons de payer : en espèces à la réception, ou maintenant par " +
+        info.methods.map((m) => m.label).join(", ") +
+        ", directement au restaurant. Zangora ne garde jamais l'argent."
+      : "Two ways to pay: in cash on receipt, or now by " +
+        info.methods.map((m) => m.label).join(", ") +
+        ", directly to the restaurant. Zangora never holds the money."}</span>
+  </div>`;
+}
+/* Mode de paiement d'une commande : rangé dans la note existante avec
+   un marqueur, sans colonne nouvelle ni SQL. Anciennes commandes sans
+   marqueur = payer à la réception, comme avant. */
+const ORDER_PAYMENT_PREFIX = "💳 Paiement :";
+const ORDER_PAYMENT_CONFIRMED = "✓ Paiement reçu confirmé";
+function orderPaymentOf(o) {
+  const note = String((o && o.note) || "");
+  const segment = note.split("|").map((x) => x.trim())
+    .find((x) => x.startsWith(ORDER_PAYMENT_PREFIX)) || "";
+  const confirmed = note.includes(ORDER_PAYMENT_CONFIRMED);
+  if (!/mobile money/i.test(segment))
+    return { method: "reception", operator: "", number: "",
+             reference: "", confirmed: true };
+  const op = PAYMENT_OPERATORS.find((x) =>
+    segment.toLowerCase().includes(x.label.toLowerCase()));
+  const numberMatch = segment.match(/\+?\d[\d ]{7,}\d/);
+  const refMatch = segment.match(/Réf\/expéditeur\s*:\s*([^·|]+)/i);
+  return { method: "mobile",
+    operator: op ? op.label : "Mobile Money",
+    number: numberMatch ? numberMatch[0].trim() : "",
+    reference: refMatch ? refMatch[1].trim() : "",
+    confirmed };
+}
+function cleanOrderNote(note) {
+  return String(note || "").split("|").map((x) => x.trim())
+    .filter((x) => x && !x.startsWith(ORDER_PAYMENT_PREFIX) &&
+                   x !== ORDER_PAYMENT_CONFIRMED)
+    .join(" | ");
+}
+function orderPaymentNoteSegment(payment, operator, reference) {
+  if (payment !== "mobile" || !operator)
+    return ORDER_PAYMENT_PREFIX + " à la réception";
+  return ORDER_PAYMENT_PREFIX + " Mobile Money " + operator.label + " " +
+    operator.number + " · Réf/expéditeur : " +
+    String(reference || "").trim().replace(/[|·\n]/g, " ").slice(0, 60) +
+    " · à vérifier";
 }
 function deliveryInfoHTML(r, fr) {
   if (!r) return "";
@@ -1448,6 +1560,7 @@ function openShop(id, opts) {
       <button class="btn" data-shop-hours="${r.id}">🕐 ${fr ? "Horaires" : "Hours"}</button>
     </div>
     ${deliveryInfoHTML(r, fr)}
+    ${paymentInfoHTML(r, fr)}
     <h3>${t("dishes")}${dishes.length ? ` · ${dishes.length}` : ""}</h3>
     ${categories.length > 2 ? `<div class="shop-cat-row" role="tablist">${categories.map((c) =>
       `<button class="sort-chip ${state.shopCategory === c ? "active" : ""}" data-shop-cat="${esc(c)}">${esc(c === "Tous" ? (fr ? "Tous" : "All") : c)}</button>`).join("")}</div>` : ""}
@@ -1517,7 +1630,7 @@ function openDish(id) {
     <p class="muted">${esc(r ? r.name : "")} · ${esc(d.category || "")}</p>
     ${rating ? `<p class="small"><span class="stars">★ ${rating.avg}</span> (${rating.count} ${t("reviews").toLowerCase()})</p>` : ""}
     ${r ? openBadge(r) : ""}
-    ${r ? deliveryInfoHTML(r, fr) : ""}
+    ${r ? deliveryInfoHTML(r, fr) + paymentInfoHTML(r, fr) : ""}
     ${d.description ? `<p style="margin-top:8px">${esc(d.description)}</p>` : ""}
     ${variants.length ? `<h3>${fr ? "Choisis" : "Choose"}</h3>
       <div class="variant-row">${variants.map((v, i) =>
@@ -1817,8 +1930,20 @@ function renderCart() {
           ? (totals.deliveryFee > 0 ? "+" + fcfa(totals.deliveryFee) : t("free")) : "0 FCFA"}</span></div>
         <div class="kv total"><span>${t("total")} ${fr ? "à payer à la réception" : "to pay on receipt"}</span><span>${fcfa(totals.total)}</span></div>
         <p class="cart-pay-note">🛡️ ${fr
-          ? "Tu paies directement au restaurant, produits" + (mode === "livraison" ? " + livraison" : "") + ", en retrait ou à la livraison. Zangora ne prend rien sur la livraison."
-          : "You pay the restaurant directly, items" + (mode === "livraison" ? " + delivery" : "") + ", on pickup or delivery. Zangora takes nothing from the delivery fee."}</p>
+          ? "Deux façons de payer, directement au restaurant : 💵 espèces à la réception" +
+            (mode === "livraison" ? ", le livreur remet l'argent au restaurant" : ", au comptoir") +
+            (paymentInfoOf(r).has
+              ? ", ou 📱 maintenant par Mobile Money (" +
+                paymentInfoOf(r).methods.map((m) => m.label).join(", ") + ")."
+              : ". Ce restaurant n'a pas encore réglé de numéro Mobile Money.") +
+            " Zangora ne garde jamais l'argent."
+          : "Two ways to pay, directly to the restaurant: 💵 cash on receipt" +
+            (mode === "livraison" ? ", the rider gives the money to the restaurant" : ", at the counter") +
+            (paymentInfoOf(r).has
+              ? ", or 📱 now by Mobile Money (" +
+                paymentInfoOf(r).methods.map((m) => m.label).join(", ") + ")."
+              : ". This restaurant has not set a Mobile Money number yet.") +
+            " Zangora never holds the money."}</p>
       </div>
 
       ${!status.open ? `<p class="cart-blocked-note">🔒 ${t("closedNoOrder")}
@@ -1909,6 +2034,9 @@ function openCheckout(restaurantId) {
   let mode = cartModeFor(r);
   let totals = cartGroupTotals(lines, r, mode);
   let sharedPositionUrl = "";
+  const payInfo = paymentInfoOf(r);
+  let payment = "reception";
+  let payOperator = payInfo.methods[0] || null;
   const status = openStatus(r);
   if (!status.open) { toast(t("closedNoOrder")); renderCart(); return; }
   const defaultCountry = COUNTRIES.find((c) => c.name === r.country) || COUNTRIES[0];
@@ -1978,6 +2106,44 @@ function openCheckout(restaurantId) {
           ? "Optionnel, mais ça aide beaucoup le livreur à te trouver."
           : "Optional, but it really helps the rider find you."}</p>
       </div>
+      <p class="cart-mode-title">${fr ? "Comment tu paies ?" : "How do you pay?"}</p>
+      <div class="cart-mode checkout-pay-mode" role="group" aria-label="${fr ? "Payer à la réception ou par Mobile Money" : "Pay on receipt or by Mobile Money"}">
+        <button type="button" class="active" data-checkout-payment="reception" aria-pressed="true">
+          💵 ${fr ? "Payer à la réception" : "Pay on receipt"}
+          <small>${fr ? "Espèces au comptoir ou au livreur" : "Cash at the counter or to the rider"}</small></button>
+        <button type="button" data-checkout-payment="mobile" aria-pressed="false" ${payInfo.has ? "" : "disabled"}>
+          📱 ${fr ? "Payer maintenant par Mobile Money" : "Pay now by Mobile Money"}
+          <small>${payInfo.has
+            ? payInfo.methods.map((m) => m.label).join(" · ")
+            : (fr ? "non proposé par ce restaurant" : "not offered by this restaurant")}</small></button>
+      </div>
+      ${payInfo.has ? "" : `<p class="muted small cart-mode-note">${fr
+        ? "Ce restaurant n'a pas encore réglé de numéro Mobile Money : tu paieras en espèces à la réception."
+        : "This restaurant has not set a Mobile Money number yet: you will pay in cash on receipt."}</p>`}
+      <div id="checkoutMobileBlock" class="checkout-mobile" hidden>
+        <p class="muted small">${fr
+          ? "1. Envoie le montant exact au numéro du restaurant. 2. Écris ensuite le code de l'envoi ou ton numéro d'expéditeur. 3. Confirme la commande : le restaurant vérifie ton paiement avant de préparer ou d'envoyer en livraison. L'argent va directement au restaurant, Zangora ne le garde jamais."
+          : "1. Send the exact amount to the restaurant's number. 2. Then write the transfer code or your sender number. 3. Confirm the order: the restaurant checks your payment before preparing or sending it out. The money goes directly to the restaurant, Zangora never holds it."}</p>
+        ${payInfo.methods.length > 1 ? `<div class="delivery-fee-chips" role="group" aria-label="Mobile Money">
+          ${payInfo.methods.map((m, i) => `<button type="button" class="sort-chip ${i === 0 ? "active" : ""}"
+            data-pay-operator="${m.key}">${esc(m.label)}</button>`).join("")}
+        </div>` : ""}
+        <div class="checkout-pay-number">
+          <span><strong id="payOperatorLabel">${payOperator ? esc(payOperator.label) : ""}</strong><br>
+          <strong class="pay-number" id="payNumberValue">${payOperator ? esc(payOperator.number) : ""}</strong>
+          ${payInfo.holder ? `<br><span class="muted small">${fr ? "Titulaire" : "Account name"} : ${esc(payInfo.holder)}</span>` : ""}</span>
+          <button class="btn small-btn" type="button" id="copyPayNumber">📋 ${fr ? "Copier le numéro" : "Copy number"}</button>
+        </div>
+        <div class="kv total"><span>${fr ? "Montant exact à envoyer" : "Exact amount to send"}</span>
+          <span id="payAmountValue">${fcfa(totals.total)}</span></div>
+        <label>${fr ? "Code de l'envoi ou numéro d'expéditeur *" : "Transfer code or sender number *"}
+          <input name="payment_reference" autocomplete="off" maxlength="60"
+            placeholder="${fr ? "Ex. code reçu par SMS, ou 70 00 00 00" : "E.g. code received by SMS, or 70 00 00 00"}">
+        </label>
+        <p class="muted small">🛡️ ${fr
+          ? "Ne donne jamais ton code secret Mobile Money à quelqu'un. Le restaurant voit seulement que tu as envoyé l'argent."
+          : "Never give your Mobile Money secret code to anyone. The restaurant only sees that you sent the money."}</p>
+      </div>
       <details class="checkout-note-details"><summary>${t("note")}</summary>
         <textarea name="note" rows="2" maxlength="300" aria-label="${t("note")}"
           placeholder="${fr ? "Ex. appelle-moi quand c'est prêt" : "E.g. call me when it is ready"}"></textarea>
@@ -2003,6 +2169,8 @@ function openCheckout(restaurantId) {
     $("#checkoutSubmitBtn").textContent =
       "✓ " + (fr ? "Confirmer la commande" : "Confirm order") + " · " + fcfa(totals.total);
     $("#checkoutAddressBlock").hidden = mode !== "livraison";
+    const payAmount = $("#payAmountValue");
+    if (payAmount) payAmount.textContent = fcfa(totals.total);
     $$("#formSheet [data-checkout-mode]").forEach((b) => {
       const active = b.dataset.checkoutMode === mode;
       b.classList.toggle("active", active);
@@ -2016,6 +2184,44 @@ function openCheckout(restaurantId) {
     refreshCheckoutTotals();
     renderCart();
   });
+  $$("#formSheet [data-checkout-payment]").forEach((b) => b.onclick = () => {
+    if (b.disabled) return;
+    payment = b.dataset.checkoutPayment === "mobile" && payInfo.has
+      ? "mobile" : "reception";
+    $$("#formSheet [data-checkout-payment]").forEach((x) => {
+      const active = x.dataset.checkoutPayment === payment;
+      x.classList.toggle("active", active);
+      x.setAttribute("aria-pressed", String(active));
+    });
+    const block = $("#checkoutMobileBlock");
+    if (block) block.hidden = payment !== "mobile";
+    if (payment === "mobile") {
+      const ref = formRef();
+      if (ref) ref.focus();
+    }
+  });
+  function formRef() {
+    return document.querySelector('#checkoutForm [name="payment_reference"]');
+  }
+  $$("#formSheet [data-pay-operator]").forEach((b) => b.onclick = () => {
+    payOperator = payInfo.methods.find((m) => m.key === b.dataset.payOperator) || payOperator;
+    $$("#formSheet [data-pay-operator]").forEach((x) =>
+      x.classList.toggle("active", x === b));
+    if (payOperator) {
+      $("#payOperatorLabel").textContent = payOperator.label;
+      $("#payNumberValue").textContent = payOperator.number;
+    }
+  });
+  const copyPayBtn = $("#copyPayNumber");
+  if (copyPayBtn) copyPayBtn.onclick = async () => {
+    if (!payOperator) return;
+    const ok = await copyTextToClipboard(payOperator.number);
+    copyPayBtn.textContent = ok
+      ? "✓ " + (fr ? "Numéro copié" : "Number copied")
+      : payOperator.number;
+    toast(ok ? (fr ? "Numéro copié : " : "Number copied: ") + payOperator.number
+             : (fr ? "Copie ce numéro : " : "Copy this number: ") + payOperator.number);
+  };
   const shareBtn = $("#sharePositionBtn");
   if (shareBtn) shareBtn.onclick = () => {
     const statusEl = $("#sharePositionStatus");
@@ -2069,6 +2275,12 @@ function openCheckout(restaurantId) {
     if (!phone.valid)
       return showError(fr ? "Vérifie ton numéro WhatsApp : il semble incomplet."
         : "Check your WhatsApp number: it looks incomplete.", "[name=phone]");
+    const payReference = String(f.get("payment_reference") || "").trim();
+    if (payment === "mobile" && payReference.length < 4)
+      return showError(fr
+        ? "Envoie d'abord le montant exact au numéro du restaurant, puis écris le code de l'envoi ou ton numéro d'expéditeur. Sinon, choisis Payer à la réception."
+        : "First send the exact amount to the restaurant's number, then write the transfer code or your sender number. Otherwise, choose Pay on receipt.",
+        "[name=payment_reference]");
     if (mode === "livraison" && address.length < 5)
       return showError(fr ? "Écris ton adresse de livraison : quartier + repère, par exemple « Benogo, près de la pharmacie ». Tu peux aussi partager ta position."
         : "Write your delivery address: neighbourhood + landmark, e.g. “Benogo, near the pharmacy”. You can also share your location.", "[name=address]");
@@ -2099,7 +2311,8 @@ function openCheckout(restaurantId) {
         restaurant_id: restaurantId, order_code: code,
         customer_name: name, customer_phone: phone.full,
         mode, address: mode === "livraison" ? fullAddress : null,
-        note: [String(f.get("note") || "").trim(),
+        note: [orderPaymentNoteSegment(payment, payOperator, payReference),
+          String(f.get("note") || "").trim(),
           ...lines.filter((l) => l.note).map((l) => l.dish.name + " : " + l.note)]
           .filter(Boolean).join(" | ") || null,
         subtotal: totals.subtotal, delivery_fee: totals.deliveryFee, total: totals.total
@@ -2142,7 +2355,9 @@ function openCheckout(restaurantId) {
     saveCart(); saveCartModes(); updateCartBadge();
     saveJSON("zangora_customer", { name, phone: phone.full, address: mode === "livraison" ? address : (savedCustomer.address || "") });
     state.myOrders = state.myOrders.filter((o) => o.code !== code);
-    state.myOrders.unshift({ code, phone: phone.full, restaurant: r.name, restaurantId: r.id, restaurantPhone: r.whatsapp || "", mode, address: mode === "livraison" ? fullAddress : "", total: totals.total, status: "nouvelle", createdAt: new Date().toISOString() });
+    state.myOrders.unshift({ code, phone: phone.full, restaurant: r.name, restaurantId: r.id, restaurantPhone: r.whatsapp || "", mode, address: mode === "livraison" ? fullAddress : "", total: totals.total, status: "nouvelle", createdAt: new Date().toISOString(),
+      payment: payment === "mobile" && payOperator
+        ? "mobile:" + payOperator.label : "reception" });
     state.orderStatuses[code] = "nouvelle";
     localStorage.setItem("zangora_my_orders", JSON.stringify(state.myOrders.slice(0, 30)));
     toast(fr ? "Commande envoyée au restaurant" : "Order sent to the restaurant");
@@ -2161,9 +2376,19 @@ function openCheckout(restaurantId) {
           <button class="btn primary" id="copyOrderCode">📋 ${fr ? "Copier le code" : "Copy the code"}</button>
           <button class="btn" id="shareOrderCode">↗ ${fr ? "Partager" : "Share"}</button>
         </div>
-        <p class="muted small">${fr
-          ? "Paie directement au restaurant. Appuie sur le gros bouton pour voir l'avancement, sans retaper le code ni ton numéro."
-          : "Pay the restaurant directly. Tap the big button to see progress, without typing the code or number again."}</p>
+        <p class="muted small">${payment === "mobile" && payOperator
+          ? (fr
+            ? "📱 Paiement Mobile Money " + esc(payOperator.label) + " de " + fcfa(totals.total) +
+              " à vérifier par le restaurant avant la préparation ou l'envoi en livraison. Garde ton SMS de confirmation."
+            : "📱 Mobile Money payment by " + esc(payOperator.label) + " of " + fcfa(totals.total) +
+              ", to be checked by the restaurant before preparation or delivery. Keep your confirmation SMS.")
+          : (fr
+            ? "💵 Tu paieras " + fcfa(totals.total) + " en espèces à la réception" +
+              (mode === "livraison" ? ", au livreur, qui remettra l'argent au restaurant." : ", au comptoir du restaurant.") +
+              " Appuie sur le gros bouton pour voir l'avancement."
+            : "💵 You will pay " + fcfa(totals.total) + " in cash on receipt" +
+              (mode === "livraison" ? ", to the rider, who will give the money to the restaurant." : ", at the restaurant counter.") +
+              " Tap the big button to see progress.")}</p>
         <button class="btn primary full order-track-big" id="goTrack">👀 ${fr ? "Suivre ma commande" : "Track my order"}</button>
         <button class="btn full" id="stayCart">${fr ? "Retour à l'accueil" : "Back to home"}</button>
       </div>`;
@@ -2510,7 +2735,19 @@ function trackHTML(row, localOrder) {
       <span>${livraison
         ? (Number(row.delivery_fee) > 0 ? "+" + fcfa(row.delivery_fee) : t("free"))
         : "0 FCFA"}</span></div>
-    <div class="kv total"><span>${t("total")} ${fr ? "à payer à la réception" : "to pay on receipt"}</span><span>${fcfa(row.total)}</span></div>
+    <div class="kv total"><span>${t("total")} ${localOrder && String(localOrder.payment || "").startsWith("mobile:")
+      ? (fr ? "payé par Mobile Money " + esc(String(localOrder.payment).slice(7)) + ", à vérifier par le restaurant"
+            : "paid by Mobile Money " + esc(String(localOrder.payment).slice(7)) + ", to be checked by the restaurant")
+      : (fr ? "à payer à la réception, en espèces" : "to pay on receipt, in cash")}</span><span>${fcfa(row.total)}</span></div>
+    ${localOrder && String(localOrder.payment || "").startsWith("mobile:")
+      ? `<p class="muted small">📱 ${fr
+          ? "Garde ton SMS de confirmation Mobile Money. Le restaurant vérifie ton paiement avant de préparer ou d'envoyer en livraison."
+          : "Keep your Mobile Money confirmation SMS. The restaurant checks your payment before preparing or sending it out."}</p>`
+      : `<p class="muted small">💵 ${fr
+          ? (livraison ? "Prépare les espèces pour le livreur, il remettra l'argent au restaurant."
+                       : "Prépare les espèces pour le comptoir quand tu récupères.")
+          : (livraison ? "Have cash ready for the rider, who will give the money to the restaurant."
+                       : "Have cash ready for the counter when you pick up.")}</p>`}
     ${confirmed ? `<p class="reception-thanks">✅ ${fr
       ? "Réception confirmée sur ce téléphone. Merci, bon appétit !"
       : "Receipt confirmed on this phone. Thank you, enjoy your meal!"}</p>` : ""}
@@ -3419,7 +3656,7 @@ function renderAccount() {
 
     <button class="acc-trust" data-info="receipt">
       <span aria-hidden="true">🛡️</span>
-      <span><strong>${fr ? "Paiement à la réception" : "Pay on receipt"}</strong>
+      <span><strong>${fr ? "Payer à la réception ou par Mobile Money" : "Pay on receipt or by Mobile Money"}</strong>
       ${fr ? "sur toutes les commandes Zangora" : "on every Zangora order"}</span>
       <span class="m-arrow">›</span>
     </button>
@@ -3647,11 +3884,11 @@ function openInfoSheet(kind) {
           "Zangora WhatsApp support is coming soon. Meanwhile, the “Questions and answers” assistant replies right away about dishes, restaurants and orders, and every restaurant can be called or messaged on WhatsApp from its shop."),
         `<button class="btn primary full" data-open-assistant>${L("Ouvrir Questions et réponses", "Open Questions and answers")}</button>`],
       payment: ["👛", L("Paiement", "Payment"),
-        L("Sur Zangora, tu paies directement le restaurant : en espèces au retrait, ou à la réception de ta livraison. Zangora ne touche pas l'argent de ta commande et ne demande jamais ta carte bancaire.",
-          "On Zangora, you pay the restaurant directly: in cash on pickup, or when your delivery arrives. Zangora never touches your order money and never asks for your bank card."), ""],
+        L("Deux façons de payer, directement au restaurant : 💵 espèces à la réception, au comptoir ou au livreur qui remet l'argent au restaurant ; ou 📱 maintenant par Mobile Money (Orange Money, Moov Money, Wave) si le restaurant a réglé son numéro : tu envoies le montant exact à son numéro, tu écris le code de l'envoi, le restaurant vérifie et appuie sur Paiement reçu avant de préparer ou d'envoyer. Zangora ne garde jamais l'argent et ne demande jamais ta carte bancaire ni ton code secret.",
+          "Two ways to pay, directly to the restaurant: 💵 cash on receipt, at the counter or to the rider who gives the money to the restaurant; or 📱 now by Mobile Money (Orange Money, Moov Money, Wave) if the restaurant has set its number: you send the exact amount to its number, write the transfer code, and the restaurant checks it and taps Payment received before preparing or sending it out. Zangora never holds the money and never asks for your bank card or secret code."), ""],
       receipt: ["🤲", L("Payer à la réception", "Pay on receipt"),
-        L("Commande sans compte, puis paie le restaurant quand tu récupères ton plat ou quand le livreur arrive. Vérifie ton plat avant de payer, et garde ton code de commande ZG-XXXX.",
-          "Order with no account, then pay the restaurant when you pick up your dish or when the rider arrives. Check your dish before paying, and keep your ZG-XXXX order code."), ""],
+        L("Commande sans compte, puis paie en espèces quand tu récupères ton plat ou quand le livreur arrive : le livreur remet l'argent au restaurant. Vérifie ton plat avant de payer, et garde ton code ZG-XXXX. Si le restaurant propose Mobile Money, tu peux aussi payer maintenant à son numéro, directement à lui.",
+          "Order with no account, then pay in cash when you pick up your dish or when the rider arrives: the rider gives the money to the restaurant. Check your dish before paying, and keep your ZG-XXXX code. If the restaurant offers Mobile Money, you can also pay now to its number, directly to the restaurant."), ""],
       bonus: ["🎁", "Bonus",
         L("Les bonus arrivent bientôt. Ils se gagneront, ils ne seront pas donnés à tout le monde. Aucun solde n'existe pour le moment, donc aucun faux bonus n'est affiché.",
           "Bonuses are coming soon. They will be earned, not given to everyone. No balance exists yet, so no fake bonus is shown."), soon],
@@ -3666,8 +3903,8 @@ function openInfoSheet(kind) {
         L("Aujourd'hui, tes avantages réels : commander sans compte, payer à la réception, suivre ta commande avec ton code, et pour les restaurants, l'offre Essentiel gratuite jusqu'au " + FREE_UNTIL + ". Les coupons et bonus arrivent bientôt.",
           "Your real benefits today: order with no account, pay on receipt, track your order with your code, and for restaurants, the free Essentiel plan until March 31, 2027. Coupons and bonuses are coming soon."), ""],
       security: ["🛡️", L("Avertissement de sécurité", "Safety warning"),
-        L("Zangora ne te demandera jamais ton mot de passe Google, ton code de vérification ou ta carte bancaire. La connexion Google se fait sur la page officielle de Google. Méfie-toi de toute personne qui te demande un paiement en dehors du restaurant.",
-          "Zangora will never ask for your Google password, your verification code or your bank card. Google sign-in happens on Google's official page. Beware of anyone asking for payment outside the restaurant."), ""],
+        L("Zangora ne te demandera jamais ton mot de passe Google, ton code de vérification, ta carte bancaire ni ton code secret Mobile Money. Le paiement Mobile Money va seulement au numéro affiché dans la confirmation de commande du restaurant. Méfie-toi de toute personne qui te demande de payer un autre numéro.",
+          "Zangora will never ask for your Google password, verification code, bank card or Mobile Money secret code. Mobile Money payment goes only to the number shown in the restaurant's order confirmation. Beware of anyone asking you to pay a different number."), ""],
       info: ["ℹ️", "Informations",
         L("Zangora — Tous les goûts, les meilleurs prix. Menus numériques et commande en ligne pour les restaurants du Burkina Faso, de Côte d'Ivoire et du Togo. Prix en FCFA, QR code, aucune application à installer. Restaurants : gratuit jusqu'au " + FREE_UNTIL + ", puis Essentiel 2 000, Choice 4 000, Premium 7 000 FCFA/mois.",
           "Zangora — All tastes, the best prices. Digital menus and online ordering for restaurants in Burkina Faso, Côte d'Ivoire and Togo. Prices in FCFA, QR code, no app to install. Restaurants: free until March 31, 2027, then Essentiel 2,000, Choice 4,000, Premium 7,000 FCFA/month."),
@@ -3734,7 +3971,8 @@ const ASSISTANT_QUESTIONS = {
        "Quels quartiers à Ouagadougou ?",
        "Comment ajouter une vidéo à mon plat ?",
        "Comment publier mes plats avec Muse ?",
-       "Comment voir ou changer mon email ?"],
+       "Comment voir ou changer mon email ?",
+       "Comment payer ma commande ?"],
   en: ["Which dishes are on offer?", "Which restaurants are open?",
        "How do I order?", "How do I create my restaurant?",
        "Free until when?", "How do I scan the QR code?",
@@ -3742,7 +3980,8 @@ const ASSISTANT_QUESTIONS = {
        "Which neighbourhoods in Ouagadougou?",
        "How do I add a video to my dish?",
        "How do I publish my dishes with Muse?",
-       "How do I see or change my email?"]
+       "How do I see or change my email?",
+       "How do I pay for my order?"]
 };
 function assistantDishLine(d) {
   const r = restaurantById(d.restaurant_id);
@@ -3830,10 +4069,10 @@ async function askAssistant(question) {
                      "After ordering, tap “Track my order”: you see the progress without typing anything again. Pickup: 1 Received, 2 Confirmed, 3 Ready for pickup, 4 Picked up. Delivery: 1 Received, 2 Confirmed, 3 Out for delivery (your rider is on the way), 4 Delivered. Preparation is never compulsory: a drink that is already ready goes straight to the next step. When it is ready or delivered, tap “Confirm receipt”. On another phone, go to My orders → Find an order, enter your code e.g. ZG-AB12 and your local number e.g. 70 00 00 00, without +226. Restaurants: when an order arrives, tap the big alert or “Orders to handle”, then the big Confirm button, then Ready for pickup or Send out for delivery depending on the customer's choice."),
              buttons: [btn(t("myOrders"), "orders")] };
   }
-  if (has("payer", "paiement", "pay", "payment", "especes", "cash", "carte bancaire", "mobile money")) {
-    return { text: L("Tu paies directement le restaurant, en espèces au retrait ou à la réception de ta livraison. Zangora ne touche pas l'argent de ta commande et ne demande jamais ta carte bancaire.",
-                     "You pay the restaurant directly, in cash on pickup or when your delivery arrives. Zangora never touches your order money and never asks for your bank card."),
-             buttons: [] };
+  if (has("payer", "paiement", "pay", "payment", "especes", "cash", "carte bancaire", "mobile money", "orange money", "moov", "wave")) {
+    return { text: L("Il y a deux façons de payer, toujours directement au restaurant. 1) 💵 Payer à la réception : espèces au comptoir en retrait, ou au livreur en livraison, et le livreur remet l'argent au restaurant. 2) 📱 Payer maintenant par Mobile Money, si le restaurant a réglé son numéro : à la confirmation, choisis Payer maintenant par Mobile Money, copie le numéro Orange Money, Moov Money ou Wave du restaurant, envoie le montant exact produits + livraison, écris le code de l'envoi ou ton numéro d'expéditeur, puis confirme. Le restaurant vérifie ton paiement et appuie sur Paiement reçu avant de préparer ou d'envoyer en livraison. Zangora ne garde jamais l'argent et ne demande jamais ta carte bancaire ni ton code secret. Restaurant : règle tes numéros de réception dans Mon restaurant → Paiement.",
+                     "There are two ways to pay, always directly to the restaurant. 1) 💵 Pay on receipt: cash at the counter on pickup, or to the rider on delivery, and the rider gives the money to the restaurant. 2) 📱 Pay now by Mobile Money, if the restaurant has set its number: at checkout, choose Pay now by Mobile Money, copy the restaurant's Orange Money, Moov Money or Wave number, send the exact amount for items + delivery, write the transfer code or your sender number, then confirm. The restaurant checks your payment and taps Payment received before preparing or sending it out. Zangora never holds the money and never asks for your bank card or secret code. Restaurants: set your receiving numbers in My restaurant → Payment."),
+             buttons: [btn(t("cart"), "cart")] };
   }
   if (has("comment commander", "how do i order", "how to order", "passer une commande", "commander sans compte")) {
     return { text: L("On commande directement dans Zangora, pour tous les restaurants, même ceux en offre gratuite : choisis un plat sur l'accueil ou dans Boutique, appuie sur + pour l'ajouter au panier, puis Commander, ton nom, ton numéro WhatsApp et ton adresse si c'est une livraison. Tu reçois un code ZG-XXXX, le restaurant voit ta commande tout de suite, et tu paies le restaurant à la réception. Aucun compte n'est nécessaire. Appeler et WhatsApp restent là en plus, si tu veux parler au restaurant.",
@@ -4290,6 +4529,37 @@ async function renderRestaurant() {
           : "The customer writes their neighbourhood and a landmark, and can share their location. In Today's orders, tap 🧭 Directions: Google Maps opens towards the customer. Call them on arrival; they pay you items + delivery."}</p>
       </div>`)}
 
+    ${accSection("paiement", fr ? "Paiement" : "Payment",
+      paymentInfoOf(r).has
+        ? (fr ? "À la réception + Mobile Money : " +
+            paymentInfoOf(r).methods.map((m) => m.label).join(", ")
+              : "On receipt + Mobile Money: " +
+            paymentInfoOf(r).methods.map((m) => m.label).join(", "))
+        : (fr ? "À la réception seulement · ajoute ton Mobile Money"
+              : "On receipt only · add your Mobile Money"), `
+      <p class="muted small">${fr
+        ? "Deux façons pour tes clients de te payer, directement à toi. 💵 Payer à la réception : espèces au comptoir en retrait, ou au livreur en livraison, et le livreur te remet l'argent. 📱 Payer maintenant par Mobile Money : le client envoie le montant exact à ton numéro avant la préparation ou l'envoi en livraison, et tu appuies sur « Paiement reçu » dans la commande quand tu vois l'argent. Zangora ne garde jamais l'argent."
+        : "Two ways for customers to pay you, directly. 💵 Pay on receipt: cash at the counter on pickup, or to the rider on delivery, and the rider gives you the money. 📱 Pay now by Mobile Money: the customer sends the exact amount to your number before preparation or delivery, and you tap “Payment received” on the order when you see the money. Zangora never holds the money."}</p>
+      <form id="paymentForm">
+        ${PAYMENT_OPERATORS.map((op) => `<label>${op.label} ${fr ? "(numéro de réception)" : "(receiving number)"}
+          <input name="pay_${op.key}" inputmode="tel" autocomplete="off"
+            value="${esc(paymentInfoOf(r)[op.key])}"
+            placeholder="${fr ? "Ex. +226 70 00 00 00" : "E.g. +226 70 00 00 00"}"></label>`).join("")}
+        <label>${fr ? "Nom du titulaire (optionnel)" : "Account holder name (optional)"}
+          <input name="pay_holder" maxlength="80" value="${esc(paymentInfoOf(r).holder)}"
+            placeholder="${fr ? "Ex. Aziz Restaurant" : "E.g. Aziz Restaurant"}"></label>
+        <p class="muted small">🛡️ ${fr
+          ? "Mets seulement tes numéros de réception, ceux que les clients voient pour te payer. Ne mets jamais ton code secret Mobile Money ici ni ailleurs."
+          : "Only enter your receiving numbers, the ones customers see to pay you. Never enter your Mobile Money secret code here or anywhere."}</p>
+        <p class="form-error" id="paymentFormError" role="alert" hidden></p>
+        <button class="btn primary full" type="submit">${fr ? "Enregistrer mon paiement" : "Save my payment settings"}</button>
+      </form>
+      <p class="muted small">${paymentInfoOf(r).has
+        ? (fr ? "Tes clients voient maintenant le choix : Payer à la réception ou Payer maintenant par Mobile Money."
+              : "Your customers now see the choice: Pay on receipt or Pay now by Mobile Money.")
+        : (fr ? "Sans numéro Mobile Money, tes clients paient seulement à la réception."
+              : "With no Mobile Money number, customers only pay on receipt.")}</p>`)}
+
     ${accSection("horaires", fr ? "Horaires d'ouverture" : "Opening hours",
       openInfo.label, `
       <div class="row-gap">
@@ -4398,7 +4668,7 @@ function bindRestaurant(r, fr) {
   const setTop = $("#restSettingsTop");
   if (setTop) setTop.onclick = () => openAccSection("parametres");
   if (state.restView === "cuisinier") {
-    ["profil", "lien", "livraison", "horaires", "qr", "stats", "equipe", "offre", "parametres"]
+    ["profil", "lien", "livraison", "paiement", "horaires", "qr", "stats", "equipe", "offre", "parametres"]
       .forEach((id) => {
         const el = document.querySelector(`#restaurantContent [data-acc="${id}"]`);
         if (el) el.hidden = true;
@@ -4435,7 +4705,8 @@ function bindRestaurant(r, fr) {
     const { error } = await sb.from("restaurants").update({
       name: f.get("name"), whatsapp: f.get("whatsapp"), city: f.get("city"),
       quartier: f.get("quartier") || null,
-      description: withDeliveryZones(f.get("description"), deliveryZonesOf(r))
+      description: buildRestaurantDescription(f.get("description"),
+        deliveryZonesOf(r), paymentInfoOf(r))
     }).eq("id", r.id);
     if (error) { toast(error.message); return; }
     toast(fr ? "Enregistré" : "Saved");
@@ -4497,7 +4768,8 @@ function bindRestaurant(r, fr) {
       const { error } = await sb.from("restaurants").update({
         delivery_enabled: enabled,
         delivery_fee: fee,
-        description: withDeliveryZones(cleanRestaurantDescription(r.description), f.get("delivery_zones"))
+        description: buildRestaurantDescription(cleanRestaurantDescription(r.description),
+          f.get("delivery_zones"), paymentInfoOf(r))
       }).eq("id", r.id);
       if (error) { toast(error.message); return; }
       toast(fr
@@ -4508,6 +4780,39 @@ function bindRestaurant(r, fr) {
       openAccSection("livraison");
     };
   }
+  const paymentForm = $("#paymentForm");
+  if (paymentForm) paymentForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const info = { holder: String(f.get("pay_holder") || "").trim() };
+    const errorBox = $("#paymentFormError");
+    for (const op of PAYMENT_OPERATORS) {
+      const raw = String(f.get("pay_" + op.key) || "").trim();
+      info[op.key] = raw ? cleanPaymentNumber(raw) : "";
+      if (raw && !info[op.key]) {
+        errorBox.textContent = fr
+          ? "Le numéro " + op.label + " semble incomplet. Écris le numéro complet, par exemple +226 70 00 00 00, ou laisse la case vide."
+          : "The " + op.label + " number looks incomplete. Write the full number, for example +226 70 00 00 00, or leave the box empty.";
+        errorBox.hidden = false;
+        const field = e.target.querySelector('[name="pay_' + op.key + '"]');
+        if (field) field.focus();
+        return;
+      }
+    }
+    errorBox.hidden = true;
+    const { error } = await sb.from("restaurants").update({
+      description: withPaymentInfo(r.description, info)
+    }).eq("id", r.id);
+    if (error) { toast(error.message); return; }
+    const has = PAYMENT_OPERATORS.some((op) => info[op.key]);
+    toast(fr
+      ? (has ? "Paiement enregistré : tes clients peuvent payer par Mobile Money"
+             : "Paiement enregistré : à la réception seulement")
+      : (has ? "Payment saved: customers can pay by Mobile Money"
+             : "Payment saved: on receipt only"));
+    await loadData(); await refreshSession(); renderRestaurant();
+    openAccSection("paiement");
+  };
   $("#soundToggle").onchange = (e) => {
     state.soundOn = e.target.checked;
     localStorage.setItem("zangora_sound", state.soundOn ? "on" : "off");
@@ -4974,6 +5279,56 @@ function openRestaurantOrders(orderId) {
   showView("restaurant");
   openAccSection("commandes");
 }
+function orderPaymentHTML(o, fr) {
+  const pay = orderPaymentOf(o);
+  const active = ACTIVE_ORDER_STATUSES.includes(o.status);
+  if (pay.method === "mobile") {
+    return `<div class="order-payment ${pay.confirmed ? "is-confirmed" : "is-pending"}">
+      <strong>📱 ${fr ? "Paiement Mobile Money" : "Mobile Money payment"} · ${esc(pay.operator)}</strong>
+      <span>${pay.confirmed
+        ? (fr ? "✓ Paiement reçu confirmé · " + fcfa(o.total) + " déjà payés, rien à encaisser."
+              : "✓ Payment received confirmed · " + fcfa(o.total) + " already paid, nothing to collect.")
+        : (fr ? "À vérifier : le client dit avoir envoyé " + fcfa(o.total) +
+              (pay.number ? " au " + esc(pay.number) : "") +
+              (pay.reference ? ". Réf/expéditeur : " + esc(pay.reference) : "") +
+              ". Vérifie ton Mobile Money avant de préparer ou d'envoyer en livraison."
+            : "To check: the customer says they sent " + fcfa(o.total) +
+              (pay.number ? " to " + esc(pay.number) : "") +
+              (pay.reference ? ". Ref/sender: " + esc(pay.reference) : "") +
+              ". Check your Mobile Money before preparing or sending it out.")}</span>
+      ${active && !pay.confirmed
+        ? `<button class="btn green full" data-payment-received="${o.id}">✓ ${fr ? "Paiement reçu" : "Payment received"}</button>`
+        : ""}
+    </div>`;
+  }
+  return `<div class="order-payment is-cash">
+    <strong>💵 ${fr ? "Payer à la réception" : "Pay on receipt"}</strong>
+    <span>${o.mode === "livraison"
+      ? (fr ? "Le client paie " + fcfa(o.total) + " en espèces au livreur, qui te remet l'argent."
+            : "The customer pays " + fcfa(o.total) + " in cash to the rider, who gives you the money.")
+      : (fr ? "Le client paie " + fcfa(o.total) + " en espèces au comptoir quand il récupère."
+            : "The customer pays " + fcfa(o.total) + " in cash at the counter on pickup.")}</span>
+  </div>`;
+}
+async function confirmOrderPayment(o, r, btn) {
+  const fr = state.lang !== "en";
+  if (btn) { btn.disabled = true; btn.textContent = fr ? "Enregistrement…" : "Saving…"; }
+  const note = [String(o.note || "").trim(), ORDER_PAYMENT_CONFIRMED]
+    .filter(Boolean).join(" | ");
+  const { data, error } = await sb.from("orders")
+    .update({ note, updated_at: new Date().toISOString() }).eq("id", o.id).select("id");
+  if (error || !data || !data.length) {
+    console.error("Zangora paiement reçu:", error && (error.code || error.message));
+    toast(fr ? "Le paiement n'a pas pu être confirmé. Vérifie ta connexion, puis réessaie."
+             : "The payment could not be confirmed. Check your connection, then try again.");
+    loadRestaurantOrders(r);
+    return;
+  }
+  toast(fr ? "✓ Paiement reçu confirmé. Tu peux préparer ou envoyer la commande."
+           : "✓ Payment received confirmed. You can prepare or send the order.");
+  state.highlightOrderId = o.id;
+  await loadRestaurantOrders(r);
+}
 async function loadRestaurantOrders(r) {
   const box = $("#restaurantOrders");
   if (!box || !sb) return;
@@ -5029,10 +5384,15 @@ async function loadRestaurantOrders(r) {
         <span>${o.mode === "livraison"
           ? (Number(o.delivery_fee) > 0 ? "+" + fcfa(o.delivery_fee) : t("free"))
           : "0 FCFA"}</span></div>
-      <div class="kv total rest-order-total"><span>${t("total")} ${fr ? "à recevoir à la réception" : "to receive on delivery"}</span><span>${fcfa(o.total)}</span></div>
+      <div class="kv total rest-order-total"><span>${t("total")} ${orderPaymentOf(o).method === "mobile"
+        ? (orderPaymentOf(o).confirmed
+            ? (fr ? "déjà payé par Mobile Money" : "already paid by Mobile Money")
+            : (fr ? "payé par Mobile Money, à vérifier" : "paid by Mobile Money, to check"))
+        : (fr ? "à encaisser à la réception" : "to collect on receipt")}</span><span>${fcfa(o.total)}</span></div>
+      ${orderPaymentHTML(o, fr)}
       ${o.mode === "livraison" && addressWithoutMapsUrl(o.address)
         ? `<p class="rest-order-address">📍 ${esc(addressWithoutMapsUrl(o.address))}${mapsUrlFromText(o.address) ? (fr ? " · position partagée ✓" : " · location shared ✓") : ""}</p>` : ""}
-      ${o.note ? `<p class="muted small">📝 ${esc(o.note)}</p>` : ""}
+      ${cleanOrderNote(o.note) ? `<p class="muted small">📝 ${esc(cleanOrderNote(o.note))}</p>` : ""}
       ${nextStatusButton(o, fr)}
       <div class="row-gap rest-order-actions">
         ${o.mode === "livraison" ? `<a class="btn small-btn primary" target="_blank" rel="noopener"
@@ -5057,8 +5417,25 @@ async function loadRestaurantOrders(r) {
     ${!orders.length ? `<div class="empty"><span class="empty-icon">🧾</span>${fr
       ? "Aucune commande pour le moment. Quand un client commande, elle apparaît ici en haut, avec un gros bouton Confirmer la commande."
       : "No orders yet. When a customer orders, it appears here at the top, with a big Confirm button."}</div>` : ""}`;
+  $$("#restaurantOrders [data-payment-received]").forEach((b) =>
+    b.onclick = () => {
+      const order = orders.find((x) => x.id === b.dataset.paymentReceived);
+      if (order) confirmOrderPayment(order, r, b);
+    });
   $$("#restaurantOrders [data-order-next]").forEach((b) =>
-    b.onclick = () => updateOrderStatus(b.dataset.orderNext, b.dataset.next, r, b, b.dataset.orderMode));
+    b.onclick = () => {
+      const order = orders.find((x) => x.id === b.dataset.orderNext);
+      const pay = order ? orderPaymentOf(order) : null;
+      if (pay && pay.method === "mobile" && !pay.confirmed &&
+          ["en_preparation", "prete"].includes(b.dataset.next) &&
+          !confirm(fr
+            ? "Attention : le paiement Mobile Money de " + fcfa(order.total) +
+              " n'est pas encore confirmé. Vérifie d'abord ton Mobile Money. Continuer quand même ?"
+            : "Careful: the Mobile Money payment of " + fcfa(order.total) +
+              " is not confirmed yet. Check your Mobile Money first. Continue anyway?"))
+        return;
+      updateOrderStatus(b.dataset.orderNext, b.dataset.next, r, b, b.dataset.orderMode);
+    });
   $$("#restaurantOrders [data-order-cancel]").forEach((b) =>
     b.onclick = () => {
       if (confirm(fr ? "Annuler cette commande ? Le client verra « Annulée » dans son suivi."
@@ -5680,7 +6057,12 @@ function openAdminOrder(id) {
     <div class="kv"><span>${L("Mode", "Mode")}</span>
       <span>${o.mode === "livraison" ? t("delivery") : t("pickup")}</span></div>
     ${o.address ? `<div class="kv"><span>${t("address")}</span><span>${esc(o.address)}</span></div>` : ""}
-    ${o.note ? `<div class="kv"><span>${L("Note", "Note")}</span><span>${esc(o.note)}</span></div>` : ""}
+    <div class="kv"><span>${L("Paiement", "Payment")}</span><span>${orderPaymentOf(o).method === "mobile"
+      ? "📱 Mobile Money " + esc(orderPaymentOf(o).operator) +
+        (orderPaymentOf(o).confirmed ? " · ✓ " + L("reçu", "received") : " · " + L("à vérifier", "to check")) +
+        (orderPaymentOf(o).reference ? " · " + esc(orderPaymentOf(o).reference) : "")
+      : "💵 " + L("À la réception", "On receipt")}</span></div>
+    ${cleanOrderNote(o.note) ? `<div class="kv"><span>${L("Note", "Note")}</span><span>${esc(cleanOrderNote(o.note))}</span></div>` : ""}
     <h3>${L("Plats commandés", "Ordered dishes")}</h3>
     ${items.length ? orderItemsHTML(items)
       : `<p class="muted">${L("Détail des plats indisponible.", "Dish details unavailable.")}</p>`}
@@ -5712,6 +6094,10 @@ const FAQ = {
      "Non, pas automatiquement : chaque restaurant fixe son prix de livraison, par exemple 500, 1 000 ou 1 500 FCFA, ou gratuite s'il le choisit. Dans le panier, choisis Récupérer moi-même (0 FCFA) ou Livraison (le prix du restaurant s'ajoute au total avant de confirmer). Si le prix ne te convient pas, appuie sur Récupérer moi-même, la livraison disparaît du total. En livraison, écris ton quartier et un repère, et partage ta position si tu peux : le livreur appuie sur Itinéraire, Google Maps le guide jusqu'à toi, il t'appelle en arrivant, et tu paies produits + livraison à la réception. Zangora ne prend rien sur la livraison."],
     ["Je suis un restaurant, comment régler mon prix de livraison ?",
      "Mon restaurant → section Livraison : active ou désactive la livraison, écris ton prix en FCFA (boutons rapides 500, 1 000, 1 500, ou 0 pour gratuite), ajoute les quartiers que tu livres, puis Enregistrer. Les clients voient ton prix avant de confirmer. Dans Commandes du jour, le bouton Itinéraire ouvre Google Maps vers le client, et le total à recevoir affiche produits + livraison."],
+    ["Comment payer ma commande ?",
+     "Deux façons, toujours directement au restaurant. Payer à la réception : espèces au comptoir en retrait, ou au livreur en livraison, et le livreur remet l'argent au restaurant. Payer maintenant par Mobile Money, si le restaurant a réglé son numéro Orange Money, Moov Money ou Wave : à la confirmation, copie son numéro, envoie le montant exact produits + livraison, écris le code de l'envoi ou ton numéro d'expéditeur, puis confirme. Le restaurant vérifie et appuie sur Paiement reçu avant de préparer ou d'envoyer en livraison. Zangora ne garde jamais l'argent."],
+    ["Je suis un restaurant, comment recevoir le Mobile Money ?",
+     "Mon restaurant → section Paiement : écris tes numéros de réception Orange Money, Moov Money et/ou Wave, le nom du titulaire, puis Enregistrer. Tes clients verront le choix Payer maintenant par Mobile Money. Dans Commandes du jour, la commande affiche le paiement à vérifier avec la référence du client : vérifie ton Mobile Money, puis appuie sur Paiement reçu avant de préparer ou d'envoyer en livraison. Ne mets jamais ton code secret."],
     ["Comment suivre ma commande ?",
      "Après la commande, garde ton code (ex. ZG-8K2P). Dans « Mes commandes », tu vois l'avancement selon ton choix. Retrait : reçue, confirmée, prête à récupérer, récupérée. Livraison : reçue, confirmée, en livraison, livrée. La préparation n'est jamais obligatoire. Quand tu as ta commande, appuie sur « Confirmer la réception »."],
     ["Je suis un restaurant, comment commencer ?",
@@ -5738,6 +6124,10 @@ const FAQ = {
      "No, not automatically: each restaurant sets its own delivery price, for example 500, 1,000 or 1,500 FCFA, or free if it chooses. In the cart, choose Pick it up myself (0 FCFA) or Delivery (the restaurant's price is added to the total before you confirm). If the price does not suit you, tap Pick it up myself and delivery leaves the total. For delivery, write your neighbourhood and a landmark, and share your location if you can: the rider taps Directions, Google Maps guides them to you, they call you on arrival, and you pay items + delivery on receipt. Zangora takes nothing from the delivery fee."],
     ["I run a restaurant, how do I set my delivery price?",
      "My restaurant → Delivery section: switch delivery on or off, enter your price in FCFA (quick buttons 500, 1,000, 1,500, or 0 for free), add the areas you deliver to, then Save. Customers see your price before confirming. In Today's orders, the Directions button opens Google Maps towards the customer, and the total to receive shows items + delivery."],
+    ["How do I pay for my order?",
+     "Two ways, always directly to the restaurant. Pay on receipt: cash at the counter on pickup, or to the rider on delivery, and the rider gives the money to the restaurant. Pay now by Mobile Money, if the restaurant has set its Orange Money, Moov Money or Wave number: at checkout, copy its number, send the exact amount for items + delivery, write the transfer code or your sender number, then confirm. The restaurant checks it and taps Payment received before preparing or sending it out. Zangora never holds the money."],
+    ["I run a restaurant, how do I receive Mobile Money?",
+     "My restaurant → Payment section: enter your Orange Money, Moov Money and/or Wave receiving numbers and the account holder name, then Save. Customers will see the Pay now by Mobile Money choice. In Today's orders, the order shows the payment to check with the customer's reference: check your Mobile Money, then tap Payment received before preparing or sending it out. Never enter your secret code."],
     ["How do I track my order?",
      "Keep your code after ordering (e.g. ZG-8K2P). In “My orders” you see the progress for your choice. Pickup: received, confirmed, ready for pickup, picked up. Delivery: received, confirmed, out for delivery, delivered. Preparation is never compulsory. When you have your order, tap “Confirm receipt”."],
     ["I run a restaurant, how do I start?",
@@ -5775,7 +6165,7 @@ function openLegal(kind) {
       <h3>Restaurants</h3>
       <p>Chaque restaurant est responsable de ses plats, de ses prix, de ses photos et de ses horaires. Toutes les offres, y compris Essentiel, reçoivent les commandes directement dans Zangora, en retrait et en livraison si le restaurant l'active. L'offre Essentiel est gratuite jusqu'au ${FREE_UNTIL}, puis 2 000 FCFA/mois : 1 restaurant, 20 plats, menu, QR code et boutons de contact. Choice coûte 4 000 FCFA/mois et ajoute les plats illimités, les offres flash, les avis, les statistiques de base et une équipe de 2. Premium coûte 7 000 FCFA/mois et ajoute une équipe de 5, les statistiques avancées, la mise en avant À la une, le support prioritaire et plusieurs établissements.</p>
       <h3>Commandes et prix</h3>
-      <p>Les prix affichés sont ceux du restaurant, en FCFA. Les frais de livraison éventuels sont fixés par le restaurant. Les coupons et bonus ne fonctionnent pas encore ; seuls les prix barrés décidés par le restaurant sont des promotions.</p>
+      <p>Les prix affichés sont ceux du restaurant, en FCFA. Les frais de livraison éventuels sont fixés par le restaurant. Le client paie directement le restaurant : en espèces à la réception, au comptoir ou au livreur, ou par Mobile Money au numéro de réception réglé par le restaurant. Zangora ne garde jamais l'argent des commandes. Les coupons et bonus ne fonctionnent pas encore ; seuls les prix barrés décidés par le restaurant sont des promotions.</p>
       <h3>Bon usage</h3>
       <p>Les fausses commandes, les faux avis et les contenus trompeurs peuvent entraîner la fermeture du compte ou de la boutique par le patron de Zangora.</p></div>`
     : `<div class="legal-text"><h2>Terms of use</h2>
@@ -5783,7 +6173,7 @@ function openLegal(kind) {
       <h3>Restaurants</h3>
       <p>Each restaurant is responsible for its dishes, prices, photos and opening hours. Every plan, including Essentiel, receives orders directly in Zangora, for pickup and delivery if the restaurant enables it. The Essentiel plan is free until March 31, 2027, then 2,000 FCFA/month: 1 restaurant, 20 dishes, menu, QR code and contact buttons. Choice costs 4,000 FCFA/month and adds unlimited dishes, flash deals, reviews, basic statistics and a team of 2. Premium costs 7,000 FCFA/month and adds a team of 5, advanced statistics, featured listing, priority support and several locations.</p>
       <h3>Orders and prices</h3>
-      <p>Prices shown are the restaurant's own prices, in FCFA. Any delivery fee is set by the restaurant. Coupons and bonuses do not work yet; only crossed-out prices set by the restaurant are promotions.</p>
+      <p>Prices shown are the restaurant's own prices, in FCFA. Any delivery fee is set by the restaurant. The customer pays the restaurant directly: in cash on receipt, at the counter or to the rider, or by Mobile Money to the receiving number set by the restaurant. Zangora never holds order money. Coupons and bonuses do not work yet; only crossed-out prices set by the restaurant are promotions.</p>
       <h3>Fair use</h3>
       <p>Fake orders, fake reviews and misleading content can lead the Zangora owner to close the account or shop.</p></div>`;
   } else {
